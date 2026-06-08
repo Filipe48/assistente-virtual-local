@@ -1,0 +1,38 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local models and downloaded assets
+models/*.gguf
+models/.cache/
+
+# Runtime state, caches and user data
+runtime/
+data/
+musicas_salvas/
+playlists/
+temp_audio_*
+*.log
+
+# Local snapshots and generated folders
+legacy_snapshot/
+
+# Secrets and local-only config
+.env
+*.env
+config/api_keys.env
+config/*.local.json
+
+# IDE and OS noise
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

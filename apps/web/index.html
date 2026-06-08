@@ -1,0 +1,536 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#182020" />
+    <meta name="description" content="Cliente PWA do Assistente Orquestrador local." />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/static/icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/static/styles.css" />
+    <title>Assistente Orquestrador</title>
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="rail">
+        <div class="brand-block">
+          <div class="brand-mark">AO</div>
+          <div>
+            <p class="eyebrow">Local-first</p>
+            <h1>Assistente Orquestrador</h1>
+          </div>
+        </div>
+
+        <nav class="tab-nav" aria-label="Areas do assistente" role="tablist">
+          <button class="tab-nav-btn active" type="button" data-tab-target="chat" role="tab" aria-selected="true">Chat</button>
+          <button class="tab-nav-btn" type="button" data-tab-target="music" role="tab" aria-selected="false">Musica</button>
+          <button class="tab-nav-btn" type="button" data-tab-target="memory" role="tab" aria-selected="false">Memoria</button>
+          <button class="tab-nav-btn" type="button" data-tab-target="documents" role="tab" aria-selected="false">Documentos</button>
+          <button class="tab-nav-btn" type="button" data-tab-target="training" role="tab" aria-selected="false">Treinamento</button>
+          <button class="tab-nav-btn" type="button" data-tab-target="personality" role="tab" aria-selected="false">Estilo</button>
+          <button class="tab-nav-btn" type="button" data-tab-target="plugins" role="tab" aria-selected="false">Plugins</button>
+          <button class="tab-nav-btn" type="button" data-tab-target="sessions" role="tab" aria-selected="false">Sessoes</button>
+          <button class="tab-nav-btn" type="button" data-tab-target="errors" role="tab" aria-selected="false">Erros</button>
+          <button class="tab-nav-btn" type="button" data-tab-target="monitor" role="tab" aria-selected="false">Monitor</button>
+        </nav>
+
+        <section class="status-card panel">
+          <div class="panel-head">
+            <span>Status</span>
+            <button id="refreshStatusBtn" class="ghost-btn" type="button">Atualizar</button>
+          </div>
+          <div class="status-grid">
+            <div>
+              <p class="label">API</p>
+              <strong id="apiStatus">...</strong>
+            </div>
+            <div>
+              <p class="label">Modelo</p>
+              <strong id="modelStatus">...</strong>
+            </div>
+            <div>
+              <p class="label">Sessao</p>
+              <strong id="sessionStatus">...</strong>
+            </div>
+            <div>
+              <p class="label">Plugins ativos</p>
+              <strong id="pluginCount">...</strong>
+            </div>
+            <div>
+              <p class="label">Modo</p>
+              <strong id="performanceModeStatus">...</strong>
+            </div>
+            <div>
+              <p class="label">Estilo</p>
+              <strong id="personalityStatus">...</strong>
+            </div>
+          </div>
+          <div class="stack-actions">
+            <button id="enableModelBtn" class="primary-btn" type="button">Ligar IA</button>
+            <button id="disableModelBtn" class="ghost-btn" type="button">Desligar IA</button>
+            <button id="toggleLightModeBtn" class="ghost-btn" type="button">Ativar modo leve</button>
+            <button id="newSessionBtn" class="ghost-btn" type="button">Nova sessao</button>
+            <button id="installBtn" class="ghost-btn hidden" type="button">Instalar app</button>
+          </div>
+        </section>
+
+        <section class="network-card panel">
+          <div class="panel-head">
+            <span>Acesso na rede</span>
+          </div>
+          <p class="network-copy">
+            No outro computador, abra um endereco abaixo. Se nao carregar, libere o Python ou a porta 8765 no Firewall do Windows.
+          </p>
+          <div id="networkAddresses" class="network-addresses empty-state">Atualizando enderecos...</div>
+        </section>
+      </aside>
+
+      <main class="main-stage">
+        <section class="tab-panel active" data-tab-panel="chat" role="tabpanel">
+          <section class="hero panel">
+            <div>
+              <p class="eyebrow">PWA cliente</p>
+              <h2>Converse com a API local e acione plugins direto do navegador.</h2>
+              <p class="hero-copy">
+                O backend continua no notebook. Use o Chat como area principal e navegue pelas abas laterais
+                para musica, memoria, documentos, plugins e sessoes.
+              </p>
+            </div>
+            <div class="hero-badges">
+              <span class="badge">API-first</span>
+              <span class="badge">PWA</span>
+              <span class="badge">LAN ready</span>
+            </div>
+          </section>
+
+          <section class="chat-shell panel">
+            <header class="chat-head">
+              <div>
+                <p class="label">Conversa</p>
+                <h3 id="chatTitle">Nenhuma sessao carregada</h3>
+              </div>
+              <div id="chatHint" class="hint-badge">Pronto</div>
+            </header>
+            <div id="chatFeed" class="chat-feed"></div>
+            <form id="composer" class="composer">
+              <textarea
+                id="messageInput"
+                rows="4"
+                placeholder="Escreva aqui. Enter envia, Shift+Enter quebra linha."
+              ></textarea>
+              <div class="composer-footer">
+                <span id="sendState" class="send-state">Aguardando mensagem</span>
+                <button id="sendBtn" class="primary-btn" type="submit">Enviar</button>
+              </div>
+            </form>
+          </section>
+        </section>
+
+        <section class="tab-panel" data-tab-panel="music" role="tabpanel" hidden>
+          <section class="music-shell panel">
+            <header class="music-head">
+              <div>
+                <p class="label">Musica</p>
+                <h3>Plugin legado opcional</h3>
+              </div>
+              <div id="musicPluginBadge" class="hint-badge">Verificando</div>
+            </header>
+
+            <div class="music-status-grid">
+              <div>
+                <p class="label">Estado</p>
+                <strong id="musicState">-</strong>
+              </div>
+              <div>
+                <p class="label">Faixa atual</p>
+                <strong id="musicTrack">-</strong>
+              </div>
+              <div>
+                <p class="label">Volume</p>
+                <strong id="musicVolume">-</strong>
+              </div>
+              <div>
+                <p class="label">Backend</p>
+                <strong id="musicBackend">-</strong>
+              </div>
+              <div>
+                <p class="label">Saida</p>
+                <strong id="musicOutput">Padrao do sistema</strong>
+              </div>
+              <div>
+                <p class="label">Progresso</p>
+                <strong id="musicProgressStatus">Sem faixa ativa</strong>
+              </div>
+            </div>
+
+            <div class="music-control-grid">
+              <div class="slider-panel">
+                <div class="slider-head">
+                  <span>Posicao da faixa</span>
+                  <div class="panel-inline-actions">
+                    <span><strong id="musicElapsed">00:00</strong> / <strong id="musicDuration">00:00</strong></span>
+                    <button id="musicSeekBtn" class="ghost-btn compact-btn" type="button">Ir para o ponto</button>
+                  </div>
+                </div>
+                <input id="musicProgress" type="range" min="0" max="1" value="0" disabled />
+              </div>
+
+              <div class="slider-panel">
+                <div class="slider-head">
+                  <span>Volume</span>
+                  <strong id="musicVolumeValue">0%</strong>
+                </div>
+                <input id="musicVolumeSlider" type="range" min="0" max="100" value="80" />
+              </div>
+            </div>
+
+            <form id="musicForm" class="music-form">
+              <input
+                id="musicCommandInput"
+                type="text"
+                placeholder="Ex.: tocar legiao urbana tempo perdido"
+              />
+              <button id="musicSendBtn" class="primary-btn" type="submit">Executar</button>
+            </form>
+
+            <div class="shortcut-grid">
+              <button class="ghost-btn" type="button" data-music-command="voltar">Voltar</button>
+              <button class="ghost-btn" type="button" data-music-command="pular">Pular</button>
+              <button class="ghost-btn" type="button" data-music-command="pausar">Pausar</button>
+              <button class="ghost-btn" type="button" data-music-command="continuar">Continuar</button>
+              <button class="ghost-btn" type="button" data-music-command="fila">Fila</button>
+              <button class="ghost-btn" type="button" data-music-command="buscar parecida">Parecida</button>
+              <button class="ghost-btn" type="button" data-music-command="parar">Parar</button>
+              <button class="ghost-btn" type="button" data-music-command="salvar musica atual">Salvar</button>
+              <button class="ghost-btn" type="button" data-music-command="sim">Sim</button>
+              <button class="ghost-btn" type="button" data-music-command="nao">Nao</button>
+            </div>
+
+            <p id="musicMessage" class="music-message">
+              Ative o plugin <code>music_media</code> na lista de plugins para usar os comandos de musica.
+            </p>
+
+            <div class="browser-audio-panel">
+              <div class="panel-head">
+                <div>
+                  <p class="label">Som no navegador</p>
+                  <strong>Ouvir neste dispositivo</strong>
+                </div>
+                <button id="musicBrowserAudioPlayBtn" class="ghost-btn compact-btn" type="button">Ouvir aqui</button>
+              </div>
+              <audio id="musicBrowserAudio" controls preload="none"></audio>
+              <p id="musicBrowserAudioStatus" class="music-message">
+                Quando houver uma faixa atual, use este player para ouvir no computador ou celular que abriu a web.
+              </p>
+            </div>
+
+            <div class="music-panels">
+              <div class="music-panel music-panel-queue">
+                <div class="panel-head">
+                  <div>
+                    <span>Fila</span>
+                    <small>Arraste uma musica para reorganizar</small>
+                  </div>
+                  <strong id="musicQueueCount">0 itens</strong>
+                </div>
+                <div id="musicQueue" class="music-list empty-state">Fila vazia.</div>
+              </div>
+              <div class="music-panel music-panel-history">
+                <div class="panel-head">
+                  <span>Historico</span>
+                  <small id="musicHistoryCount">0 itens</small>
+                </div>
+                <div id="musicHistory" class="music-list empty-state">Historico vazio.</div>
+              </div>
+              <div class="music-panel music-panel-downloads">
+                <div class="panel-head">
+                  <span>Downloads</span>
+                  <div class="panel-inline-actions">
+                    <small id="musicDownloadsCount">0 itens</small>
+                    <button id="musicDownloadsClearBtn" class="ghost-btn compact-btn" type="button">Limpar</button>
+                  </div>
+                </div>
+                <div id="musicDownloads" class="music-list empty-state">Nenhum download pendente.</div>
+              </div>
+              <div class="music-panel music-panel-library">
+                <div class="panel-head">
+                  <span>Biblioteca Local</span>
+                  <small id="musicLibraryCurrent">Sem pasta aberta</small>
+                </div>
+                <div id="musicLibraryRoots" class="music-item-actions"></div>
+                <form id="musicLibraryForm" class="music-library-form">
+                  <input
+                    id="musicLibraryPath"
+                    type="text"
+                    placeholder="Ex.: C:\\Users\\SeuUsuario\\Music ou escolha uma raiz abaixo"
+                  />
+                  <button id="musicLibraryOpenBtn" class="ghost-btn compact-btn" type="submit">Abrir</button>
+                  <button id="musicLibraryUpBtn" class="ghost-btn compact-btn" type="button">Subir</button>
+                </form>
+                <div id="musicLibraryList" class="music-list empty-state">Abra uma pasta local para ver arquivos, subpastas e playlists.</div>
+              </div>
+            </div>
+          </section>
+        </section>
+
+        <section class="tab-panel" data-tab-panel="memory" role="tabpanel" hidden>
+          <section class="memory-shell panel">
+            <header class="panel-head">
+              <div>
+                <p class="label">Memoria</p>
+                <h3>Respostas estaveis compartilhadas</h3>
+              </div>
+              <div class="panel-inline-actions">
+                <small id="knowledgeCount">0 entradas</small>
+                <button id="knowledgeRefreshBtn" class="ghost-btn compact-btn" type="button">Atualizar</button>
+              </div>
+            </header>
+            <form id="knowledgeSearchForm" class="knowledge-form">
+              <input
+                id="knowledgeSearchInput"
+                type="text"
+                placeholder="Busque por perguntas salvas, ex.: Pagani Utopia"
+              />
+              <button id="knowledgeSearchBtn" class="ghost-btn compact-btn" type="submit">Buscar</button>
+            </form>
+            <div id="knowledgeList" class="knowledge-list empty-state">Nenhuma resposta estavel salva ainda.</div>
+          </section>
+        </section>
+
+        <section class="tab-panel" data-tab-panel="documents" role="tabpanel" hidden>
+          <section class="documents-shell panel">
+            <header class="panel-head">
+              <div>
+                <p class="label">Documentos</p>
+                <h3>Biblioteca local de PDFs</h3>
+              </div>
+              <div class="panel-inline-actions">
+                <small id="documentsCount">0 PDFs</small>
+                <button id="documentsRefreshBtn" class="ghost-btn compact-btn" type="button">Atualizar</button>
+              </div>
+            </header>
+            <form id="documentsUploadForm" class="documents-upload-form">
+              <input id="documentsUploadInput" type="file" accept="application/pdf,.pdf" />
+              <button id="documentsUploadBtn" class="primary-btn" type="submit">Importar PDF</button>
+            </form>
+            <div id="documentsList" class="documents-list empty-state">Nenhum PDF importado ainda.</div>
+          </section>
+        </section>
+
+        <section class="tab-panel" data-tab-panel="training" role="tabpanel" hidden>
+          <section class="training-shell panel">
+            <header class="panel-head">
+              <div>
+                <p class="label">Treinamento</p>
+                <h3>Roteador auxiliar curado</h3>
+              </div>
+              <div class="panel-inline-actions">
+                <small id="trainingCount">0 exemplos</small>
+                <button id="trainingRefreshBtn" class="ghost-btn compact-btn" type="button">Atualizar</button>
+                <button id="trainingTrainBtn" class="primary-btn compact-btn" type="button">Treinar</button>
+              </div>
+            </header>
+
+            <div id="trainingStatus" class="training-status empty-state">Carregando status do treino...</div>
+
+            <form id="trainingExampleForm" class="training-form">
+              <label>
+                Pergunta exemplo
+                <textarea id="trainingQueryInput" rows="3" placeholder="Ex.: Quais sao as especificacoes do Samsung S25 FE?"></textarea>
+              </label>
+              <label>
+                Resposta ideal opcional
+                <textarea id="trainingAnswerInput" rows="3" placeholder="Use quando quiser ensinar estilo ou qualidade da resposta."></textarea>
+              </label>
+              <div class="training-grid">
+                <label>
+                  Acao esperada
+                  <select id="trainingActionInput">
+                    <option value="direct_answer">Resposta direta</option>
+                    <option value="gather_evidence">Usar ferramenta</option>
+                    <option value="ask_clarification">Pedir esclarecimento</option>
+                    <option value="refuse">Recusar</option>
+                  </select>
+                </label>
+                <label>
+                  Status
+                  <select id="trainingStatusInput">
+                    <option value="curated">Curado</option>
+                    <option value="draft">Rascunho</option>
+                    <option value="rejected">Rejeitado</option>
+                  </select>
+                </label>
+              </div>
+              <div class="training-grid">
+                <label>
+                  Plugins esperados
+                  <input id="trainingPluginsInput" type="text" placeholder="web_search, document_library" />
+                </label>
+                <label>
+                  Flags esperadas
+                  <input id="trainingFlagsInput" type="text" placeholder="produto_atual, documento, temporal" />
+                </label>
+              </div>
+              <div class="training-grid">
+                <label>
+                  Tags de estilo
+                  <input id="trainingStyleTagsInput" type="text" placeholder="natural, objetivo, cuidadoso" />
+                </label>
+                <label>
+                  Tags de risco/qualidade
+                  <input id="trainingQualityTagsInput" type="text" placeholder="raciocinio_cuidadoso, resposta_boa" />
+                </label>
+              </div>
+              <button id="trainingSaveBtn" class="primary-btn" type="submit">Salvar exemplo curado</button>
+            </form>
+
+            <form id="trainingSearchForm" class="knowledge-form">
+              <input id="trainingSearchInput" type="text" placeholder="Buscar exemplos de treino" />
+              <button id="trainingSearchBtn" class="ghost-btn compact-btn" type="submit">Buscar</button>
+            </form>
+            <div id="trainingList" class="training-list empty-state">Nenhum exemplo curado ainda.</div>
+          </section>
+        </section>
+
+        <section class="tab-panel" data-tab-panel="personality" role="tabpanel" hidden>
+          <section class="personality-shell panel">
+            <header class="panel-head">
+              <div>
+                <p class="label">Personalidade</p>
+                <h3>Estilo de resposta</h3>
+              </div>
+              <div class="panel-inline-actions">
+                <small id="personalityActiveLabel">Carregando estilo</small>
+                <button id="personalityRefreshBtn" class="ghost-btn compact-btn" type="button">Atualizar</button>
+              </div>
+            </header>
+
+            <form id="personalityForm" class="personality-form">
+              <label>
+                Perfil ativo
+                <select id="personalityStyleInput"></select>
+              </label>
+              <label>
+                Instrucoes personalizadas
+                <textarea
+                  id="personalityCustomInput"
+                  rows="5"
+                  placeholder="Ex.: use humor leve, tire onda de leve comigo, seja sarcastico sem ser ofensivo, avise quando estiver inferindo."
+                ></textarea>
+              </label>
+              <button id="personalitySaveBtn" class="primary-btn" type="submit">Salvar estilo</button>
+            </form>
+
+            <div id="personalityStylesList" class="personality-list empty-state">Nenhum estilo carregado.</div>
+          </section>
+        </section>
+
+        <section class="tab-panel" data-tab-panel="plugins" role="tabpanel" hidden>
+          <section class="panel plugin-panel">
+            <div class="panel-head">
+              <div>
+                <p class="label">Plugins</p>
+                <h3>Capacidades do assistente</h3>
+              </div>
+              <button id="refreshPluginsBtn" class="ghost-btn" type="button">Atualizar</button>
+            </div>
+            <div id="pluginsList" class="plugin-list"></div>
+          </section>
+        </section>
+
+        <section class="tab-panel" data-tab-panel="sessions" role="tabpanel" hidden>
+          <section class="panel">
+            <div class="panel-head">
+              <div>
+                <p class="label">Sessoes</p>
+                <h3>Historico de conversas</h3>
+              </div>
+              <button id="refreshSessionsBtn" class="ghost-btn" type="button">Atualizar</button>
+            </div>
+            <div id="sessionsList" class="sessions-list"></div>
+          </section>
+        </section>
+
+        <section class="tab-panel" data-tab-panel="errors" role="tabpanel" hidden>
+          <section class="panel diagnostics-shell">
+            <header class="panel-head">
+              <div>
+                <p class="label">Erros silenciosos</p>
+                <h3>Historico para depuracao</h3>
+              </div>
+              <div class="panel-inline-actions">
+                <small id="diagnosticsErrorCount">0 erros</small>
+                <button id="refreshErrorsBtn" class="ghost-btn compact-btn" type="button">Atualizar</button>
+                <button id="copyErrorsBtn" class="ghost-btn compact-btn" type="button">Copiar</button>
+              </div>
+            </header>
+            <div class="panel-inline-actions diagnostics-actions">
+              <button id="clearOldErrorsBtn" class="ghost-btn compact-btn" type="button">Apagar antigos</button>
+              <button id="clearErrorsBtn" class="ghost-btn compact-btn danger-btn" type="button">Limpar tudo</button>
+            </div>
+            <div id="diagnosticsErrorsList" class="diagnostics-list empty-state">Nenhum erro registrado ainda.</div>
+          </section>
+        </section>
+
+        <section class="tab-panel" data-tab-panel="monitor" role="tabpanel" hidden>
+          <section class="panel diagnostics-shell">
+            <header class="panel-head">
+              <div>
+                <p class="label">Monitor</p>
+                <h3>Uso do notebook</h3>
+              </div>
+              <div class="panel-inline-actions">
+                <small id="systemMetricsUpdated">Aguardando leitura</small>
+                <button id="refreshSystemMetricsBtn" class="ghost-btn compact-btn" type="button">Atualizar</button>
+              </div>
+            </header>
+            <div class="metrics-grid">
+              <article class="metric-card">
+                <div class="metric-head"><span>Processador</span><strong id="cpuMetricValue">-</strong></div>
+                <div class="metric-bar"><span id="cpuMetricBar"></span></div>
+                <small id="cpuMetricDetail">Sem leitura.</small>
+              </article>
+              <article class="metric-card">
+                <div class="metric-head"><span>Placa de video</span><strong id="gpuMetricValue">-</strong></div>
+                <div class="metric-bar"><span id="gpuMetricBar"></span></div>
+                <small id="gpuMetricDetail">Sem leitura.</small>
+              </article>
+              <article class="metric-card">
+                <div class="metric-head"><span>RAM</span><strong id="ramMetricValue">-</strong></div>
+                <div class="metric-bar"><span id="ramMetricBar"></span></div>
+                <small id="ramMetricDetail">Sem leitura.</small>
+              </article>
+              <article class="metric-card">
+                <div class="metric-head"><span>SSD</span><strong id="diskMetricValue">-</strong></div>
+                <div class="metric-bar"><span id="diskMetricBar"></span></div>
+                <small id="diskMetricDetail">Sem leitura.</small>
+              </article>
+              <article class="metric-card">
+                <div class="metric-head"><span>Temperatura</span><strong id="tempMetricValue">-</strong></div>
+                <div class="metric-bar"><span id="tempMetricBar"></span></div>
+                <small id="tempMetricDetail">Sem leitura.</small>
+              </article>
+              <article class="metric-card">
+                <div class="metric-head"><span>Internet</span><strong id="netMetricValue">-</strong></div>
+                <div class="metric-bar"><span id="netMetricBar"></span></div>
+                <small id="netMetricDetail">Sem leitura.</small>
+              </article>
+            </div>
+            <div id="systemMetricsNotes" class="diagnostics-notes empty-state">Sem observacoes.</div>
+          </section>
+        </section>
+      </main>
+    </div>
+
+    <template id="messageTemplate">
+      <article class="bubble">
+        <div class="bubble-role"></div>
+        <div class="bubble-meta hidden"></div>
+        <div class="bubble-text"></div>
+        <div class="bubble-sources"></div>
+      </article>
+    </template>
+
+    <script src="/static/app.js" defer></script>
+  </body>
+</html>

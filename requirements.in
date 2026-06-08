@@ -1,0 +1,10 @@
+ddgs
+fastapi
+httpx
+llama-cpp-python
+pypdf
+pyside6
+pywebview
+python-multipart
+requests
+uvicorn

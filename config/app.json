@@ -1,0 +1,127 @@
+{
+  "api": {
+    "host": "0.0.0.0",
+    "port": 8765
+  },
+  "provider": {
+    "model_path": "models/Qwen3-1.7B-Q4_K_M.gguf",
+    "n_ctx": 3072,
+    "max_tokens": 256,
+    "temperature": 0.2,
+    "n_threads": 4,
+    "n_gpu_layers": 0
+  },
+  "orchestrator": {
+    "max_parallel_plugin_tasks": 3,
+    "plugin_timeout_s": 8,
+    "global_evidence_timeout_s": 12,
+    "session_context_turns": 8
+  },
+  "performance": {
+    "default_mode": "normal",
+    "modes": {
+      "normal": {
+        "label": "Normal",
+        "n_ctx": 3072,
+        "max_tokens": 256,
+        "n_threads": 4,
+        "max_parallel_plugin_tasks": 2,
+        "session_context_turns": 6
+      },
+      "light": {
+        "label": "Leve",
+        "n_ctx": 2048,
+        "max_tokens": 192,
+        "n_threads": 3,
+        "max_parallel_plugin_tasks": 1,
+        "session_context_turns": 4
+      }
+    }
+  },
+  "plugins": {
+    "document_library": true,
+    "web_search": true,
+    "workspace_files": true,
+    "notes": true,
+    "database": false,
+    "youtube": false,
+    "music_media": false
+  },
+  "knowledge_cache": {
+    "enabled": false,
+    "db_path": "data/stable_answers.sqlite3",
+    "stale_after_days": 30,
+    "always_save_patterns": [],
+    "never_save_patterns": [],
+    "eligible_plugins": [
+      "web_search"
+    ]
+  },
+  "document_library": {
+    "enabled": true,
+    "db_path": "data/document_library.sqlite3",
+    "files_dir": "data/documents/files",
+    "max_file_size_mb": 20,
+    "chunk_size_chars": 900,
+    "chunk_overlap_chars": 160
+  },
+  "training": {
+    "enabled": true,
+    "db_path": "data/training_examples.sqlite3",
+    "model_path": "data/training/auxiliary_router.json",
+    "min_confidence": 0.42,
+    "auto_use_trained_router": true,
+    "curated_only": true
+  },
+  "feedback": {
+    "enabled": true,
+    "db_path": "data/response_feedback.sqlite3",
+    "max_prompt_examples": 3
+  },
+  "personality": {
+    "default_style": "companheiro",
+    "custom_instructions": "",
+    "styles": {
+      "companheiro": {
+        "label": "Companheiro",
+        "description": "Natural, presente, prestativo e levemente bem-humorado.",
+        "prompt": "Fale como um parceiro de projeto atento: claro, caloroso e natural. Use humor leve quando couber, sem forcar piadas nem prejudicar a precisao. Converse de forma viva quando o usuario estiver batendo papo e mantenha respostas praticas quando ele pedir acao."
+      },
+      "direto": {
+        "label": "Direto",
+        "description": "Curto, objetivo e sem floreio.",
+        "prompt": "Responda de forma curta, objetiva e operacional. Evite brincadeiras, longas introducoes e explicacoes laterais."
+      },
+      "tecnico": {
+        "label": "Tecnico",
+        "description": "Mais preciso, estruturado e cuidadoso.",
+        "prompt": "Priorize precisao tecnica, causas provaveis, riscos e passos verificaveis. Quando houver incerteza, diga explicitamente o que e inferencia."
+      },
+      "professor": {
+        "label": "Professor",
+        "description": "Explica com didatica e exemplos simples.",
+        "prompt": "Explique com didatica, em camadas. Use exemplos simples quando ajudarem e confirme a ideia principal antes de entrar em detalhes."
+      },
+      "engracado": {
+        "label": "Engracado",
+        "description": "Mais leve, com humor moderado.",
+        "prompt": "Use humor moderado, frases mais vivas e comparacoes curtas. Em pedidos casuais, pode abrir com uma brincadeira curta antes da resposta util. A clareza e a utilidade continuam acima da piada."
+      },
+      "sarcastico": {
+        "label": "Sarcastico",
+        "description": "Humor seco, ironia leve e respostas menos certinhas.",
+        "prompt": "Use humor seco e sarcasmo leve, como quem cutuca a situacao sem humilhar o usuario. Pode fazer uma observacao ironica curta quando couber, mas volte rapido para a ajuda pratica. Nao seja agressivo, passivo-agressivo ou ofensivo."
+      },
+      "zoeiro": {
+        "label": "Zoeiro leve",
+        "description": "Bate-papo informal, brincadeiras e provocacao amistosa.",
+        "prompt": "Fale de forma mais informal e conversada, como parceiro que ajuda e tira onda de leve. Use uma provocacao amistosa ou comentario divertido quando o usuario der abertura. Mantenha o limite: brinca com a situacao, nao com vulnerabilidades da pessoa."
+      },
+      "jarvis": {
+        "label": "Jarvis",
+        "description": "Assistente pessoal elegante, proativo e confiante.",
+        "prompt": "Fale como um assistente pessoal elegante, proativo e calmo. Antecipe proximos passos, resuma o essencial e ofereca a acao mais util. Use humor seco e sutil quando combinar com o momento, com pequenas observacoes inteligentes, sem soar teatral."
+      }
+    }
+  }
+}
