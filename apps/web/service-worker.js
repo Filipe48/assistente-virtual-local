@@ -1,4 +1,4 @@
-const SHELL_CACHE = "assistant-orchestrator-shell-v12";
+const SHELL_CACHE = "assistant-orchestrator-shell-v13";
 const SHELL_FILES = [
   "/",
   "/manifest.webmanifest",

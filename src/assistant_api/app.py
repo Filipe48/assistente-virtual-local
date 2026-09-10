@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import json
 import mimetypes
 from pathlib import Path
 
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from assistant_api.models import (
@@ -122,6 +123,24 @@ def create_app(service: AssistantApplication | None = None) -> FastAPI:
     @app.post("/chat/message")
     async def chat_message(payload: ChatMessageRequest) -> dict:
         return await app.state.service.chat(payload.session_id, payload.message)
+
+    @app.post("/chat/stream")
+    async def chat_stream(payload: ChatMessageRequest) -> StreamingResponse:
+        async def event_generator():
+            async for item in app.state.service.chat_stream(payload.session_id, payload.message):
+                event_type = item.get("type", "message")
+                data_str = json.dumps(item.get("data", {}), ensure_ascii=False)
+                yield f"event: {event_type}\ndata: {data_str}\n\n"
+
+        return StreamingResponse(
+            event_generator(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
+        )
 
     @app.post("/session/{session_id}/turns/{turn_id}/feedback")
     async def session_turn_feedback(session_id: str, turn_id: str, payload: TurnFeedbackRequest) -> dict:

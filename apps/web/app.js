@@ -13,7 +13,7 @@ function saveActiveTabPreference(tabId) {
   try {
     window.localStorage.setItem(ACTIVE_TAB_KEY, tabId);
   } catch {
-    // Visual preference only. Private browsing or blocked storage should not break the app.
+    // Visual preference only.
   }
 }
 
@@ -38,6 +38,7 @@ const state = {
   personality: {},
   diagnosticsErrors: [],
   lastUiAction: {},
+  miniPlayerDismissed: false,
 };
 
 const els = {
@@ -48,9 +49,14 @@ const els = {
   personalityStatus: document.getElementById("personalityStatus"),
   toggleLightModeBtn: document.getElementById("toggleLightModeBtn"),
   pluginCount: document.getElementById("pluginCount"),
+  sidebarPluginCount: document.getElementById("sidebarPluginCount"),
+  modelIndicatorBadge: document.getElementById("modelIndicatorBadge"),
+  userStatusDot: document.getElementById("userStatusDot"),
+  sidebarMusicPlayingBadge: document.getElementById("sidebarMusicPlayingBadge"),
   sessionsList: document.getElementById("sessionsList"),
   pluginsList: document.getElementById("pluginsList"),
   chatFeed: document.getElementById("chatFeed"),
+  chatHeroWelcome: document.getElementById("chatHeroWelcome"),
   chatTitle: document.getElementById("chatTitle"),
   chatHint: document.getElementById("chatHint"),
   sendState: document.getElementById("sendState"),
@@ -58,6 +64,25 @@ const els = {
   sendBtn: document.getElementById("sendBtn"),
   installBtn: document.getElementById("installBtn"),
   messageTemplate: document.getElementById("messageTemplate"),
+  topbarChannelTitle: document.getElementById("topbarChannelTitle"),
+  appSidebar: document.getElementById("appSidebar"),
+  sidebarBackdrop: document.getElementById("sidebarBackdrop"),
+  sidebarOpenBtn: document.getElementById("sidebarOpenBtn"),
+  sidebarCloseBtn: document.getElementById("sidebarCloseBtn"),
+  quickNewChatBtn: document.getElementById("quickNewChatBtn"),
+  topbarNewSessionBtn: document.getElementById("topbarNewSessionBtn"),
+  topbarHardwareBtn: document.getElementById("topbarHardwareBtn"),
+  topbarMusicBtn: document.getElementById("topbarMusicBtn"),
+  composerAttachPdfBtn: document.getElementById("composerAttachPdfBtn"),
+  composerMusicShortcutBtn: document.getElementById("composerMusicShortcutBtn"),
+  composerHardwareShortcutBtn: document.getElementById("composerHardwareShortcutBtn"),
+  floatingMiniPlayer: document.getElementById("floatingMiniPlayer"),
+  miniPlayerTitle: document.getElementById("miniPlayerTitle"),
+  miniPlayerArtist: document.getElementById("miniPlayerArtist"),
+  miniPlayerPlayPauseBtn: document.getElementById("miniPlayerPlayPauseBtn"),
+  miniPlayerOpenTabBtn: document.getElementById("miniPlayerOpenTabBtn"),
+  miniPlayerAudioHereBtn: document.getElementById("miniPlayerAudioHereBtn"),
+  miniPlayerCloseBtn: document.getElementById("miniPlayerCloseBtn"),
   musicPluginBadge: document.getElementById("musicPluginBadge"),
   musicState: document.getElementById("musicState"),
   musicTrack: document.getElementById("musicTrack"),
@@ -161,6 +186,20 @@ const els = {
   tabPanels: Array.from(document.querySelectorAll("[data-tab-panel]")),
 };
 
+const TAB_TITLES = {
+  chat: "chat-principal",
+  sessions: "historico-sessoes",
+  music: "player-de-musica",
+  memory: "memoria-e-fatos",
+  documents: "biblioteca-pdfs",
+  personality: "personalidade-e-tom",
+  training: "treinamento-do-router",
+  plugins: "plugins-e-ferramentas",
+  monitor: "monitor-de-hardware",
+  errors: "diagnosticos-e-erros",
+  network: "acesso-rede-local",
+};
+
 function errorMessage(error) {
   if (error instanceof Error) {
     return error.message || error.name || "Erro sem mensagem.";
@@ -191,7 +230,7 @@ function recordClientError(source, error, context = {}) {
       }
     }
   } catch {
-    // Logging must never break the UI.
+    // Logging fallback
   }
   fetch("/diagnostics/errors", {
     method: "POST",
@@ -237,7 +276,27 @@ async function api(path, options = {}) {
 }
 
 function toast(message) {
-  els.chatHint.textContent = message;
+  if (els.chatHint) {
+    els.chatHint.textContent = message;
+  }
+}
+
+function closeMobileSidebar() {
+  if (els.appSidebar) {
+    els.appSidebar.classList.remove("open");
+  }
+  if (els.sidebarBackdrop) {
+    els.sidebarBackdrop.classList.remove("open");
+  }
+}
+
+function openMobileSidebar() {
+  if (els.appSidebar) {
+    els.appSidebar.classList.add("open");
+  }
+  if (els.sidebarBackdrop) {
+    els.sidebarBackdrop.classList.add("open");
+  }
 }
 
 function setActiveTab(tabId) {
@@ -245,6 +304,10 @@ function setActiveTab(tabId) {
   const nextTab = hasTarget ? tabId : FALLBACK_TAB;
   state.activeTab = nextTab;
   saveActiveTabPreference(nextTab);
+
+  if (els.topbarChannelTitle) {
+    els.topbarChannelTitle.textContent = TAB_TITLES[nextTab] || nextTab;
+  }
 
   els.tabButtons.forEach((button) => {
     const isActive = button.dataset.tabTarget === nextTab;
@@ -257,6 +320,8 @@ function setActiveTab(tabId) {
     panel.classList.toggle("active", isActive);
     panel.toggleAttribute("hidden", !isActive);
   });
+
+  closeMobileSidebar();
 
   if (nextTab === "errors") {
     loadDiagnosticsErrors();
@@ -273,11 +338,11 @@ function renderNetworkAccess(apiStatus = {}) {
   }
   const entries = [];
   if (apiStatus.local_url) {
-    entries.push({ label: "Neste notebook", url: apiStatus.local_url });
+    entries.push({ label: "Neste notebook (Localhost)", url: apiStatus.local_url });
   }
   const lanUrls = Array.isArray(apiStatus.lan_urls) ? apiStatus.lan_urls : [];
   lanUrls.forEach((url, index) => {
-    entries.push({ label: index === 0 ? "Outro computador" : `Outro computador ${index + 1}`, url });
+    entries.push({ label: index === 0 ? "Celular ou outro PC (Wi-Fi)" : `Dispositivo secundário ${index + 1}`, url });
   });
 
   els.networkAddresses.innerHTML = "";
@@ -285,7 +350,7 @@ function renderNetworkAccess(apiStatus = {}) {
 
   if (!entries.length) {
     const message = document.createElement("p");
-    message.textContent = "Nao encontrei um IP da rede automaticamente. Confira se o notebook esta conectado ao Wi-Fi ou cabo da mesma rede.";
+    message.textContent = "Não encontrei um IP da rede automaticamente. Confira se o notebook está conectado ao Wi-Fi ou cabo da mesma rede.";
     els.networkAddresses.appendChild(message);
   } else {
     entries.forEach((entry) => {
@@ -307,25 +372,39 @@ function renderNetworkAccess(apiStatus = {}) {
   const hint = document.createElement("p");
   hint.className = "network-hint";
   hint.textContent =
-    apiStatus.firewall_hint || "Se o outro computador nao abrir a pagina, libere o python.exe ou a porta 8765 no Windows Firewall.";
+    apiStatus.firewall_hint || "Se o outro computador não abrir a página, libere o python.exe ou a porta 8765 no Windows Firewall.";
   els.networkAddresses.appendChild(hint);
 }
 
+function updateHeroWelcomeVisibility() {
+  if (!els.chatHeroWelcome || !els.chatFeed) {
+    return;
+  }
+  const hasMessages = els.chatFeed.children.length > 0;
+  els.chatHeroWelcome.classList.toggle("hidden", hasMessages);
+}
+
 function clearFeed() {
-  els.chatFeed.innerHTML = "";
+  if (els.chatFeed) {
+    els.chatFeed.innerHTML = "";
+  }
+  updateHeroWelcomeVisibility();
 }
 
 function updateChatQueueState(message = "") {
   const pending = state.chatQueue.length;
+  if (!els.sendState) {
+    return;
+  }
   if (message) {
-    els.sendState.textContent = pending > 0 ? `${message} ${pending} pergunta(s) na fila.` : message;
+    els.sendState.textContent = pending > 0 ? `${message} (${pending} na fila)` : message;
     return;
   }
   if (state.chatQueueRunning) {
-    els.sendState.textContent = pending > 0 ? `Respondendo agora. ${pending} pergunta(s) na fila.` : "Respondendo agora...";
+    els.sendState.textContent = pending > 0 ? `Respondendo... (${pending} na fila)` : "Respondendo...";
     return;
   }
-  els.sendState.textContent = "Aguardando mensagem";
+  els.sendState.textContent = "Pronto";
 }
 
 function formatMs(valueMs) {
@@ -372,13 +451,13 @@ function formatPercent(value) {
 
 function describeCacheOrigin(origin) {
   if (origin === "stable_store") {
-    return "Origem: memoria compartilhada";
+    return "🧠 Memória Salva";
   }
   if (origin === "memory_cache") {
-    return "Origem: cache em memoria";
+    return "⚡ Cache em Memória";
   }
   if (origin === "live") {
-    return "Origem: resposta ao vivo";
+    return "🌐 Resposta ao Vivo";
   }
   return "";
 }
@@ -394,19 +473,23 @@ function renderPerformanceStatus(performance = {}) {
   const activeMode = performance.active_mode || "normal";
   const label = modeLabel(performance);
   const limits = performance.limits || {};
-  els.performanceModeStatus.textContent = `${label} | ${limits.n_threads || "-"} threads`;
-  els.toggleLightModeBtn.dataset.activeMode = activeMode;
-  els.toggleLightModeBtn.textContent = activeMode === "light" ? "Voltar ao normal" : "Ativar modo leve";
+  if (els.performanceModeStatus) {
+    els.performanceModeStatus.textContent = `${label} (${limits.n_threads || "-"}T)`;
+  }
+  if (els.toggleLightModeBtn) {
+    els.toggleLightModeBtn.dataset.activeMode = activeMode;
+    els.toggleLightModeBtn.title = activeMode === "light" ? "Voltar ao Modo Normal" : "Ativar Modo Leve";
+  }
 }
 
 function describeSource(source) {
   if (source.document_title && source.page) {
-    return `${source.document_title} | p. ${source.page}`;
+    return `📄 ${source.document_title} • Página ${source.page}`;
   }
   if (source.label) {
-    return source.label;
+    return `🔗 ${source.label}`;
   }
-  return "fonte";
+  return "📌 Fonte Consultada";
 }
 
 function stopMusicProgressTimer() {
@@ -419,11 +502,17 @@ function stopMusicProgressTimer() {
 function paintMusicProgress(positionMs, durationMs, canSeek) {
   const safeDurationMs = Math.max(0, Number(durationMs || 0));
   const safePositionMs = Math.max(0, Math.min(Number(positionMs || 0), Math.max(safeDurationMs, 0)));
-  els.musicElapsed.textContent = formatMs(safePositionMs);
-  els.musicDuration.textContent = formatMs(safeDurationMs);
-  els.musicProgress.max = String(Math.max(safeDurationMs, 1));
-  if (document.activeElement !== els.musicProgress || !canSeek) {
-    els.musicProgress.value = String(Math.min(safePositionMs, Math.max(safeDurationMs, 1)));
+  if (els.musicElapsed) {
+    els.musicElapsed.textContent = formatMs(safePositionMs);
+  }
+  if (els.musicDuration) {
+    els.musicDuration.textContent = formatMs(safeDurationMs);
+  }
+  if (els.musicProgress) {
+    els.musicProgress.max = String(Math.max(safeDurationMs, 1));
+    if (document.activeElement !== els.musicProgress || !canSeek) {
+      els.musicProgress.value = String(Math.min(safePositionMs, Math.max(safeDurationMs, 1)));
+    }
   }
 }
 
@@ -457,7 +546,7 @@ function syncBrowserAudio(snapshot) {
     audio.removeAttribute("src");
     audio.load();
     els.musicBrowserAudioStatus.textContent = snapshot?.has_current
-      ? "A faixa atual ainda nao esta disponivel para tocar pelo navegador."
+      ? "A faixa atual ainda não está disponível para tocar pelo navegador."
       : "Nenhuma faixa atual para tocar neste navegador.";
     return;
   }
@@ -481,14 +570,14 @@ function syncBrowserAudio(snapshot) {
     }
   }
 
-  els.musicBrowserAudioStatus.textContent = "Player pronto. Clique em play ou em \"Ouvir aqui\" para sair som neste navegador.";
+  els.musicBrowserAudioStatus.textContent = 'Player pronto. Clique em play ou em "Ouvir aqui" para tocar som neste dispositivo.';
 
   if (snapshot?.state === "pausado" && !audio.paused) {
     audio.pause();
   }
   if (state.browserAudioWanted && snapshot?.state === "tocando" && audio.paused) {
     audio.play().catch(() => {
-      els.musicBrowserAudioStatus.textContent = "O navegador bloqueou o autoplay. Clique em \"Ouvir aqui\" ou no play do player.";
+      els.musicBrowserAudioStatus.textContent = 'Autoplay bloqueado pelo navegador. Clique em "Ouvir aqui" para reproduzir.';
     });
   }
 }
@@ -502,25 +591,25 @@ async function playBrowserAudioHere() {
     await refreshMusicStatus();
   }
   if (!els.musicBrowserAudio.src) {
-    els.musicBrowserAudioStatus.textContent = "Ainda nao ha uma faixa atual disponivel para este navegador.";
+    els.musicBrowserAudioStatus.textContent = "Ainda não há uma faixa atual disponível para este navegador.";
     return;
   }
   try {
     await els.musicBrowserAudio.play();
-    els.musicBrowserAudioStatus.textContent = "Audio tocando neste navegador.";
+    els.musicBrowserAudioStatus.textContent = "Áudio tocando neste dispositivo.";
   } catch (error) {
-    els.musicBrowserAudioStatus.textContent = `Nao consegui iniciar o audio automaticamente: ${error.message}`;
+    els.musicBrowserAudioStatus.textContent = `Não consegui iniciar o áudio: ${error.message}`;
   }
 }
 
 function feedbackLabel(feedback = {}) {
   if (feedback.reaction === "like") {
-    return "Resposta marcada como boa referencia.";
+    return "✓ Marcada como boa resposta.";
   }
   if (feedback.reaction === "dislike") {
-    return "Correcao registrada para esta resposta.";
+    return "✓ Correção registrada.";
   }
-  return "Avalie esta resposta para ajudar a IA nas proximas conversas.";
+  return "Avalie esta resposta:";
 }
 
 function updateFeedbackControls(root, feedback = {}) {
@@ -536,7 +625,7 @@ function updateFeedbackControls(root, feedback = {}) {
 
 async function submitFeedback(root, turnId, reaction, noteText = "", improvedAnswerText = "") {
   if (!state.sessionId || !turnId) {
-    toast("Ainda nao encontrei o ID desta resposta para salvar feedback.");
+    toast("Ainda não encontrei o ID desta resposta para salvar feedback.");
     return;
   }
   root.querySelectorAll("button, textarea").forEach((element) => {
@@ -579,14 +668,14 @@ function buildFeedbackControls(turnId, feedback = {}) {
   likeButton.className = "feedback-btn";
   likeButton.type = "button";
   likeButton.dataset.feedbackReaction = "like";
-  likeButton.textContent = "Like";
+  likeButton.innerHTML = "👍 Gostei";
   likeButton.addEventListener("click", () => submitFeedback(wrapper, turnId, "like"));
 
   const dislikeButton = document.createElement("button");
   dislikeButton.className = "feedback-btn";
   dislikeButton.type = "button";
   dislikeButton.dataset.feedbackReaction = "dislike";
-  dislikeButton.textContent = "Dislike";
+  dislikeButton.innerHTML = "👎 Melhorar";
 
   const status = document.createElement("span");
   status.className = "feedback-status";
@@ -597,12 +686,12 @@ function buildFeedbackControls(turnId, feedback = {}) {
   form.className = "feedback-form hidden";
   const note = document.createElement("textarea");
   note.rows = 2;
-  note.placeholder = "O que poderia melhorar?";
+  note.placeholder = "O que poderia ser corrigido ou melhorado?";
   note.value = feedback.note_text || "";
 
   const improved = document.createElement("textarea");
   improved.rows = 3;
-  improved.placeholder = "Opcional: escreva uma versao melhor da resposta.";
+  improved.placeholder = "Opcional: digite a resposta ideal que você esperava.";
   improved.value = feedback.improved_answer_text || "";
 
   const formActions = document.createElement("div");
@@ -611,7 +700,7 @@ function buildFeedbackControls(turnId, feedback = {}) {
   const saveButton = document.createElement("button");
   saveButton.className = "primary-btn compact-btn";
   saveButton.type = "submit";
-  saveButton.textContent = "Salvar correcao";
+  saveButton.textContent = "Salvar Correção";
 
   const cancelButton = document.createElement("button");
   cancelButton.className = "ghost-btn compact-btn";
@@ -638,36 +727,250 @@ function buildFeedbackControls(turnId, feedback = {}) {
   return wrapper;
 }
 
+/**
+ * Lightweight safe markdown renderer supporting headers, bold, italics,
+ * inline code, code blocks with copy buttons, blockquotes, lists, and tables.
+ */
+function renderMarkdown(rawText = "") {
+  const container = document.createElement("div");
+  if (!rawText) {
+    return container;
+  }
+
+  // Pre-process code blocks with placeholders
+  const codeBlocks = [];
+  let processed = String(rawText).replace(/```(\w*)\n?([\s\S]*?)```/g, (_, lang, code) => {
+    const index = codeBlocks.length;
+    codeBlocks.push({ lang: lang.trim() || "code", code: code.replace(/\n$/, "") });
+    return `@@CODE_BLOCK_${index}@@`;
+  });
+
+  // Escape HTML characters
+  processed = processed
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+
+  // Inline styling
+  processed = processed
+    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/\*([^\*]+?)\*/g, "<em>$1</em>")
+    .replace(/~~(.+?)~~/g, "<del>$1</del>")
+    .replace(/`([^`]+)`/g, '<code class="inline-code">$1</code>');
+
+  // Split lines into blocks
+  const lines = processed.split("\n");
+  let currentList = null;
+  let currentListType = null;
+  let currentTable = null;
+
+  function closeOpenBlocks() {
+    if (currentList) {
+      container.appendChild(currentList);
+      currentList = null;
+      currentListType = null;
+    }
+    if (currentTable) {
+      container.appendChild(currentTable);
+      currentTable = null;
+    }
+  }
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const trimmed = line.trim();
+
+    // Check code block placeholder
+    const codeMatch = trimmed.match(/^@@CODE_BLOCK_(\d+)@@$/);
+    if (codeMatch) {
+      closeOpenBlocks();
+      const blockData = codeBlocks[Number(codeMatch[1])];
+      if (blockData) {
+        const wrapper = document.createElement("div");
+        wrapper.className = "code-block-wrapper";
+
+        const header = document.createElement("div");
+        header.className = "code-block-header";
+
+        const langSpan = document.createElement("span");
+        langSpan.className = "code-language";
+        langSpan.textContent = blockData.lang;
+
+        const copyBtn = document.createElement("button");
+        copyBtn.className = "code-copy-btn";
+        copyBtn.type = "button";
+        copyBtn.innerHTML = "📋 Copiar";
+        copyBtn.addEventListener("click", async () => {
+          await copyText(blockData.code, "Código copiado.");
+          copyBtn.innerHTML = "✓ Copiado!";
+          setTimeout(() => { copyBtn.innerHTML = "📋 Copiar"; }, 2000);
+        });
+
+        header.append(langSpan, copyBtn);
+
+        const pre = document.createElement("pre");
+        const codeEl = document.createElement("code");
+        codeEl.textContent = blockData.code;
+        pre.appendChild(codeEl);
+
+        wrapper.append(header, pre);
+        container.appendChild(wrapper);
+      }
+      continue;
+    }
+
+    // Headings
+    if (/^###\s+(.+)$/.test(trimmed)) {
+      closeOpenBlocks();
+      const h3 = document.createElement("h3");
+      h3.innerHTML = trimmed.replace(/^###\s+/, "");
+      container.appendChild(h3);
+      continue;
+    }
+    if (/^##\s+(.+)$/.test(trimmed)) {
+      closeOpenBlocks();
+      const h2 = document.createElement("h2");
+      h2.innerHTML = trimmed.replace(/^##\s+/, "");
+      container.appendChild(h2);
+      continue;
+    }
+    if (/^#\s+(.+)$/.test(trimmed)) {
+      closeOpenBlocks();
+      const h1 = document.createElement("h1");
+      h1.innerHTML = trimmed.replace(/^#\s+/, "");
+      container.appendChild(h1);
+      continue;
+    }
+
+    // Blockquote
+    if (/^&gt;\s*(.+)$/.test(trimmed)) {
+      closeOpenBlocks();
+      const bq = document.createElement("blockquote");
+      bq.innerHTML = trimmed.replace(/^&gt;\s*/, "");
+      container.appendChild(bq);
+      continue;
+    }
+
+    // Unordered List
+    if (/^[-*]\s+(.+)$/.test(trimmed)) {
+      if (currentListType !== "ul") {
+        closeOpenBlocks();
+        currentList = document.createElement("ul");
+        currentListType = "ul";
+      }
+      const li = document.createElement("li");
+      li.innerHTML = trimmed.replace(/^[-*]\s+/, "");
+      currentList.appendChild(li);
+      continue;
+    }
+
+    // Ordered List
+    if (/^\d+\.\s+(.+)$/.test(trimmed)) {
+      if (currentListType !== "ol") {
+        closeOpenBlocks();
+        currentList = document.createElement("ol");
+        currentListType = "ol";
+      }
+      const li = document.createElement("li");
+      li.innerHTML = trimmed.replace(/^\d+\.\s+/, "");
+      currentList.appendChild(li);
+      continue;
+    }
+
+    // Table Row
+    if (trimmed.startsWith("|") && trimmed.endsWith("|")) {
+      if (trimmed.includes("---")) {
+        continue; // separator
+      }
+      if (!currentTable) {
+        closeOpenBlocks();
+        currentTable = document.createElement("table");
+      }
+      const tr = document.createElement("tr");
+      const cols = trimmed.slice(1, -1).split("|");
+      const isHeader = !currentTable.children.length;
+      cols.forEach((col) => {
+        const cell = document.createElement(isHeader ? "th" : "td");
+        cell.innerHTML = col.trim();
+        tr.appendChild(cell);
+      });
+      currentTable.appendChild(tr);
+      continue;
+    }
+
+    // Plain Paragraph
+    closeOpenBlocks();
+    if (trimmed) {
+      const p = document.createElement("p");
+      p.innerHTML = trimmed;
+      container.appendChild(p);
+    }
+  }
+  closeOpenBlocks();
+  return container;
+}
+
 function renderMessage(role, text, sources = [], options = {}) {
   const node = els.messageTemplate.content.firstElementChild.cloneNode(true);
   const cacheOrigin = options.cacheOrigin || "";
   const turnId = options.turnId || "";
   const feedback = options.feedback || {};
-  node.classList.add(role === "user" ? "user" : "assistant");
-  node.querySelector(".bubble-role").textContent = role === "user" ? "Voce" : "IA";
+  const isUser = role === "user";
+
+  node.classList.add(isUser ? "user" : "assistant");
+
+  const avatar = node.querySelector(".bubble-avatar");
+  if (avatar) {
+    avatar.textContent = isUser ? "👤" : "✦";
+  }
+
+  const roleLabel = node.querySelector(".bubble-role");
+  if (roleLabel) {
+    roleLabel.textContent = isUser ? "Você" : "Assistente Virtual";
+  }
+
+  const timeLabel = node.querySelector(".bubble-time");
+  if (timeLabel) {
+    timeLabel.textContent = new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  }
+
   const meta = node.querySelector(".bubble-meta");
-  const metaLabel = role === "assistant" ? describeCacheOrigin(cacheOrigin) : "";
-  if (metaLabel) {
+  const metaLabel = !isUser ? describeCacheOrigin(cacheOrigin) : "";
+  if (metaLabel && meta) {
     meta.textContent = metaLabel;
     meta.classList.remove("hidden");
   }
-  node.querySelector(".bubble-text").textContent = text;
-  const sourcesRoot = node.querySelector(".bubble-sources");
-  sources.forEach((source) => {
-    const item = document.createElement("div");
-    item.className = "source";
-    const label = describeSource(source);
-    const url = source.url || "";
-    const snippet = source.snippet || "";
-    item.innerHTML = url
-      ? `<a href="${url}" target="_blank" rel="noreferrer">${label}</a><div>${snippet}</div>`
-      : `<strong>${label}</strong><div>${snippet}</div>`;
-    sourcesRoot.appendChild(item);
-  });
-  if (role === "assistant" && turnId) {
-    node.appendChild(buildFeedbackControls(turnId, feedback));
+
+  const textContainer = node.querySelector(".bubble-text");
+  if (textContainer) {
+    if (isUser) {
+      textContainer.textContent = text;
+    } else {
+      textContainer.appendChild(renderMarkdown(text));
+    }
   }
+
+  const sourcesRoot = node.querySelector(".bubble-sources");
+  if (sourcesRoot && sources.length) {
+    sources.forEach((source) => {
+      const item = document.createElement("div");
+      item.className = "source";
+      const label = describeSource(source);
+      const url = source.url || "";
+      const snippet = source.snippet || "";
+      item.innerHTML = url
+        ? `<a href="${url}" target="_blank" rel="noreferrer">${label}</a><div>${snippet}</div>`
+        : `<strong>${label}</strong><div>${snippet}</div>`;
+      sourcesRoot.appendChild(item);
+    });
+  }
+
+  if (!isUser && turnId) {
+    node.querySelector(".bubble-body-col").appendChild(buildFeedbackControls(turnId, feedback));
+  }
+
   els.chatFeed.appendChild(node);
+  updateHeroWelcomeVisibility();
   els.chatFeed.scrollTop = els.chatFeed.scrollHeight;
 }
 
@@ -681,11 +984,16 @@ function suggestQuestionForDocument(item) {
 function renderKnowledgeEntries(payload) {
   const items = Array.isArray(payload?.items) ? payload.items : [];
   state.knowledgeEntries = items;
-  els.knowledgeCount.textContent = `${payload?.total ?? items.length} entradas`;
+  if (els.knowledgeCount) {
+    els.knowledgeCount.textContent = `${payload?.total ?? items.length} entradas`;
+  }
+  if (!els.knowledgeList) {
+    return;
+  }
   els.knowledgeList.innerHTML = "";
   els.knowledgeList.classList.toggle("empty-state", items.length === 0);
   if (!items.length) {
-    els.knowledgeList.textContent = "Nenhuma resposta estavel salva ainda.";
+    els.knowledgeList.textContent = "Nenhuma resposta estável salva ainda.";
     return;
   }
 
@@ -694,23 +1002,22 @@ function renderKnowledgeEntries(payload) {
     wrapper.className = "knowledge-item";
 
     const header = document.createElement("div");
-    header.className = "panel-head";
+    header.className = "deck-head";
     const titleBlock = document.createElement("div");
     const title = document.createElement("strong");
     title.textContent = item.display_query || "-";
     titleBlock.appendChild(title);
     const status = document.createElement("span");
-    status.className = item.status === "desatualizada" ? "status-pill stale" : "status-pill";
+    status.className = item.status === "desatualizada" ? "mode-pill" : "api-pill";
     status.textContent = item.status || "salva";
     header.append(titleBlock, status);
 
     const preview = document.createElement("p");
-    preview.className = "knowledge-item-summary";
-    preview.textContent = item.answer_preview || "Sem resumo disponivel.";
+    preview.className = "player-track-sub";
+    preview.textContent = item.answer_preview || "Sem resumo disponível.";
 
-    const meta = document.createElement("p");
-    meta.className = "knowledge-item-meta";
-    meta.textContent = `Atualizada: ${formatDateTime(item.updated_at)} | Ultimo uso: ${formatDateTime(item.last_used_at)} | Usos: ${Number(item.use_count || 0)} | Fontes: ${Number(item.source_count || 0)}`;
+    const meta = document.createElement("small");
+    meta.textContent = `Atualizada: ${formatDateTime(item.updated_at)} | Usos: ${Number(item.use_count || 0)} | Fontes: ${Number(item.source_count || 0)}`;
 
     const actions = document.createElement("div");
     actions.className = "music-item-actions";
@@ -720,8 +1027,8 @@ function renderKnowledgeEntries(payload) {
     wrapper.append(header, preview, meta);
     if (item.last_refresh_error) {
       const error = document.createElement("p");
-      error.className = "knowledge-item-error";
-      error.textContent = `Ultima falha: ${item.last_refresh_error}`;
+      error.className = "diagnostics-message";
+      error.textContent = `Última falha: ${item.last_refresh_error}`;
       wrapper.appendChild(error);
     }
     wrapper.appendChild(actions);
@@ -732,7 +1039,12 @@ function renderKnowledgeEntries(payload) {
 function renderDocuments(payload) {
   const items = Array.isArray(payload?.items) ? payload.items : [];
   state.documents = items;
-  els.documentsCount.textContent = `${payload?.total ?? items.length} PDFs`;
+  if (els.documentsCount) {
+    els.documentsCount.textContent = `${payload?.total ?? items.length} PDFs`;
+  }
+  if (!els.documentsList) {
+    return;
+  }
   els.documentsList.innerHTML = "";
   els.documentsList.classList.toggle("empty-state", items.length === 0);
   if (!items.length) {
@@ -745,31 +1057,30 @@ function renderDocuments(payload) {
     wrapper.className = "document-item";
 
     const header = document.createElement("div");
-    header.className = "panel-head";
+    header.className = "deck-head";
     const titleBlock = document.createElement("div");
     const title = document.createElement("strong");
     title.textContent = item.title || item.original_filename || "-";
     titleBlock.appendChild(title);
     const status = document.createElement("span");
-    status.className = item.status === "erro" ? "status-pill stale" : "status-pill";
+    status.className = item.status === "erro" ? "mode-pill" : "api-pill";
     status.textContent = item.status || "pronto";
     header.append(titleBlock, status);
 
-    const meta = document.createElement("p");
-    meta.className = "document-item-meta";
-    meta.textContent = `Arquivo: ${item.original_filename || "-"} | Paginas: ${Number(item.page_count || 0)} | Atualizado: ${formatDateTime(item.updated_at)}`;
+    const meta = document.createElement("small");
+    meta.textContent = `Arquivo: ${item.original_filename || "-"} • Páginas: ${Number(item.page_count || 0)} • Atualizado: ${formatDateTime(item.updated_at)}`;
 
     const actions = document.createElement("div");
     actions.className = "music-item-actions";
-    actions.appendChild(buildActionButton("Perguntar", () => suggestQuestionForDocument(item)));
+    actions.appendChild(buildActionButton("💬 Perguntar", () => suggestQuestionForDocument(item)));
     actions.appendChild(buildActionButton("Reindexar", () => reindexDocument(item.id || "")));
     actions.appendChild(buildActionButton("Remover", () => deleteDocument(item.id || "")));
 
     wrapper.append(header, meta);
     if (item.last_error) {
       const error = document.createElement("p");
-      error.className = "document-item-error";
-      error.textContent = `Ultimo erro: ${item.last_error}`;
+      error.className = "diagnostics-message";
+      error.textContent = `Último erro: ${item.last_error}`;
       wrapper.appendChild(error);
     }
     wrapper.appendChild(actions);
@@ -785,13 +1096,13 @@ function renderTrainingStatus(payload = {}) {
   const counts = payload.counts || {};
   const router = payload.router || {};
   const lines = [
-    `Treinamento: ${payload.enabled ? "ativo" : "desativado"}`,
-    `Exemplos curados: ${Number(counts.curated || 0)} | Rascunhos: ${Number(counts.draft || 0)} | Rejeitados: ${Number(counts.rejected || 0)}`,
-    `Feedback usado no treino: ${Number(payload.feedback_training_examples || 0)} referencia(s)`,
+    `⚡ Treinamento: ${payload.enabled ? "Ativo" : "Desativado"}`,
+    `📚 Exemplos: ${Number(counts.curated || 0)} curados • ${Number(counts.draft || 0)} rascunhos • ${Number(counts.rejected || 0)} rejeitados`,
+    `👍 Feedbacks usados: ${Number(payload.feedback_training_examples || 0)} referências`,
     router.model_exists
-      ? `Modelo treinado: v${router.version || "?"} com ${Number(router.example_count || 0)} exemplo(s), em ${formatDateTime(router.trained_at)}`
-      : "Modelo treinado: ainda nao existe",
-    `Uso automatico: ${payload.auto_use_trained_router ? "sim" : "nao"} | Confianca minima: ${router.min_confidence ?? "-"}`,
+      ? `🧠 Modelo Atual: v${router.version || "?"} (${Number(router.example_count || 0)} exemplos, treinado em ${formatDateTime(router.trained_at)})`
+      : "🧠 Modelo Atual: Ainda não treinado",
+    `🎯 Uso Automático: ${payload.auto_use_trained_router ? "Sim" : "Não"} • Confiança Mínima: ${router.min_confidence ?? "-"}`,
   ];
   els.trainingStatus.classList.remove("empty-state");
   els.trainingStatus.innerHTML = "";
@@ -805,7 +1116,12 @@ function renderTrainingStatus(payload = {}) {
 function renderTrainingExamples(payload) {
   const items = Array.isArray(payload?.items) ? payload.items : [];
   state.trainingExamples = items;
-  els.trainingCount.textContent = `${payload?.total ?? items.length} exemplos`;
+  if (els.trainingCount) {
+    els.trainingCount.textContent = `${payload?.total ?? items.length} exemplos`;
+  }
+  if (!els.trainingList) {
+    return;
+  }
   els.trainingList.innerHTML = "";
   els.trainingList.classList.toggle("empty-state", items.length === 0);
   if (!items.length) {
@@ -818,25 +1134,24 @@ function renderTrainingExamples(payload) {
     wrapper.className = "training-item";
 
     const header = document.createElement("div");
-    header.className = "panel-head";
+    header.className = "deck-head";
     const titleBlock = document.createElement("div");
     const title = document.createElement("strong");
     title.textContent = item.query || "-";
     const meta = document.createElement("small");
-    meta.textContent = `${item.expected_action || "direct_answer"} | plugins: ${(item.expected_plugins || []).join(", ") || "nenhum"}`;
+    meta.textContent = `${item.expected_action || "direct_answer"} • plugins: ${(item.expected_plugins || []).join(", ") || "nenhum"}`;
     titleBlock.append(title, meta);
     const status = document.createElement("span");
-    status.className = item.status === "curated" ? "status-pill" : "status-pill stale";
+    status.className = item.status === "curated" ? "api-pill" : "mode-pill";
     status.textContent = item.status || "curated";
     header.append(titleBlock, status);
 
     const preview = document.createElement("p");
-    preview.className = "knowledge-item-summary";
+    preview.className = "player-track-sub";
     preview.textContent = item.answer_preview || "Sem resposta ideal cadastrada.";
 
-    const tags = document.createElement("p");
-    tags.className = "knowledge-item-meta";
-    tags.textContent = `Flags: ${(item.expected_flags || []).join(", ") || "-"} | Estilo: ${(item.style_tags || []).join(", ") || "-"} | Qualidade: ${(item.quality_tags || []).join(", ") || "-"}`;
+    const tags = document.createElement("small");
+    tags.textContent = `Flags: ${(item.expected_flags || []).join(", ") || "-"} • Estilo: ${(item.style_tags || []).join(", ") || "-"}`;
 
     const actions = document.createElement("div");
     actions.className = "music-item-actions";
@@ -853,8 +1168,12 @@ function renderPersonality(payload = {}) {
   const activeStyle = payload.active_style || "companheiro";
   const activeLabel = payload.active_label || activeStyle;
 
-  els.personalityStatus.textContent = activeLabel;
-  els.personalityActiveLabel.textContent = `Ativo: ${activeLabel}`;
+  if (els.personalityStatus) {
+    els.personalityStatus.textContent = activeLabel;
+  }
+  if (els.personalityActiveLabel) {
+    els.personalityActiveLabel.textContent = `Ativo: ${activeLabel}`;
+  }
 
   const previousValue = els.personalityStyleInput.value;
   els.personalityStyleInput.innerHTML = "";
@@ -869,6 +1188,9 @@ function renderPersonality(payload = {}) {
     els.personalityCustomInput.value = payload.custom_instructions || "";
   }
 
+  if (!els.personalityStylesList) {
+    return;
+  }
   els.personalityStylesList.innerHTML = "";
   els.personalityStylesList.classList.toggle("empty-state", styles.length === 0);
   if (!styles.length) {
@@ -884,8 +1206,8 @@ function renderPersonality(payload = {}) {
     const title = document.createElement("strong");
     title.textContent = style.label || style.id || "Estilo";
     const description = document.createElement("p");
-    description.textContent = style.description || "Sem descricao.";
-    const action = buildActionButton(style.id === activeStyle ? "Ativo" : "Usar", () => {
+    description.textContent = style.description || "Sem descrição.";
+    const action = buildActionButton(style.id === activeStyle ? "✓ Ativo" : "Usar este estilo", () => {
       els.personalityStyleInput.value = style.id || activeStyle;
       savePersonality();
     });
@@ -910,7 +1232,12 @@ function renderDiagnosticsErrors(payload) {
   const items = Array.isArray(payload?.items) ? payload.items : [];
   state.diagnosticsErrors = items;
   const total = Number(payload?.total ?? items.length);
-  els.diagnosticsErrorCount.textContent = `${total} erro${total === 1 ? "" : "s"}`;
+  if (els.diagnosticsErrorCount) {
+    els.diagnosticsErrorCount.textContent = `${total} erro${total === 1 ? "" : "s"}`;
+  }
+  if (!els.diagnosticsErrorsList) {
+    return;
+  }
   els.diagnosticsErrorsList.innerHTML = "";
   els.diagnosticsErrorsList.classList.toggle("empty-state", items.length === 0);
   if (!items.length) {
@@ -923,7 +1250,7 @@ function renderDiagnosticsErrors(payload) {
     wrapper.className = "diagnostics-item";
 
     const header = document.createElement("div");
-    header.className = "panel-head";
+    header.className = "deck-head";
     const titleBlock = document.createElement("div");
     const title = document.createElement("strong");
     title.textContent = item.source || "erro";
@@ -948,10 +1275,16 @@ function renderDiagnosticsErrors(payload) {
 }
 
 function setMetric(valueEl, barEl, detailEl, { available, percent, value, detail }) {
-  valueEl.textContent = available ? value : "Indisponivel";
-  detailEl.textContent = detail || (available ? "" : "Sem leitura neste ambiente.");
-  const safePercent = available && Number.isFinite(Number(percent)) ? Math.max(0, Math.min(100, Number(percent))) : 0;
-  barEl.style.width = `${safePercent}%`;
+  if (valueEl) {
+    valueEl.textContent = available ? value : "-";
+  }
+  if (detailEl) {
+    detailEl.textContent = detail || (available ? "" : "Sem leitura.");
+  }
+  if (barEl) {
+    const safePercent = available && Number.isFinite(Number(percent)) ? Math.max(0, Math.min(100, Number(percent))) : 0;
+    barEl.style.width = `${safePercent}%`;
+  }
 }
 
 function renderSystemMetrics(payload = {}) {
@@ -968,16 +1301,16 @@ function renderSystemMetrics(payload = {}) {
     available: Boolean(memory.available),
     percent: memory.percent,
     value: formatPercent(memory.percent),
-    detail: `${formatBytes(memory.used_bytes)} de ${formatBytes(memory.total_bytes)} em uso`,
+    detail: `${formatBytes(memory.used_bytes)} de ${formatBytes(memory.total_bytes)}`,
   });
 
   const disk = payload.disk || {};
-  const diskRate = `Leitura ${formatRate(disk.read_bytes_per_sec)} | Escrita ${formatRate(disk.write_bytes_per_sec)}`;
+  const diskRate = `L: ${formatRate(disk.read_bytes_per_sec)} • E: ${formatRate(disk.write_bytes_per_sec)}`;
   setMetric(els.diskMetricValue, els.diskMetricBar, els.diskMetricDetail, {
     available: Boolean(disk.available),
     percent: disk.percent,
     value: formatPercent(disk.percent),
-    detail: `${formatBytes(disk.used_bytes)} de ${formatBytes(disk.total_bytes)} em uso | ${diskRate}`,
+    detail: `${formatBytes(disk.used_bytes)} de ${formatBytes(disk.total_bytes)} • ${diskRate}`,
   });
 
   const gpu = payload.gpu || {};
@@ -985,7 +1318,7 @@ function renderSystemMetrics(payload = {}) {
     available: Boolean(gpu.available),
     percent: gpu.percent,
     value: formatPercent(gpu.percent),
-    detail: gpu.name || gpu.source || "Contador de GPU indisponivel.",
+    detail: gpu.name || gpu.source || "Disponível",
   });
 
   const temperature = payload.temperature || {};
@@ -993,8 +1326,8 @@ function renderSystemMetrics(payload = {}) {
   setMetric(els.tempMetricValue, els.tempMetricBar, els.tempMetricDetail, {
     available: Boolean(temperature.available),
     percent: Number.isFinite(tempValue) ? Math.min(100, Math.max(0, tempValue)) : 0,
-    value: Number.isFinite(tempValue) ? `${tempValue.toFixed(1)} C` : "-",
-    detail: temperature.max_celsius ? `Maximo lido: ${Number(temperature.max_celsius).toFixed(1)} C` : temperature.source || "",
+    value: Number.isFinite(tempValue) ? `${tempValue.toFixed(1)}°C` : "-",
+    detail: temperature.max_celsius ? `Pico: ${Number(temperature.max_celsius).toFixed(1)}°C` : temperature.source || "",
   });
 
   const network = payload.network || {};
@@ -1003,27 +1336,34 @@ function renderSystemMetrics(payload = {}) {
   setMetric(els.netMetricValue, els.netMetricBar, els.netMetricDetail, {
     available: Boolean(network.available),
     percent: Math.min(100, ((received + sent) / (10 * 1024 * 1024)) * 100),
-    value: `${formatRate(received)} down`,
-    detail: `${formatRate(sent)} up`,
+    value: `${formatRate(received)}`,
+    detail: `↓ ${formatRate(received)} • ↑ ${formatRate(sent)}`,
   });
 
   const updated = payload.timestamp ? new Date(Number(payload.timestamp) * 1000) : new Date();
-  els.systemMetricsUpdated.textContent = `Atualizado ${updated.toLocaleTimeString("pt-BR")}`;
-  const notes = Array.isArray(payload.notes) ? payload.notes : [];
-  els.systemMetricsNotes.innerHTML = "";
-  els.systemMetricsNotes.classList.toggle("empty-state", notes.length === 0);
-  if (!notes.length) {
-    els.systemMetricsNotes.textContent = "Sem observacoes.";
-    return;
+  if (els.systemMetricsUpdated) {
+    els.systemMetricsUpdated.textContent = `Atualizado às ${updated.toLocaleTimeString("pt-BR")}`;
   }
-  notes.forEach((note) => {
-    const item = document.createElement("p");
-    item.textContent = note;
-    els.systemMetricsNotes.appendChild(item);
-  });
+  const notes = Array.isArray(payload.notes) ? payload.notes : [];
+  if (els.systemMetricsNotes) {
+    els.systemMetricsNotes.innerHTML = "";
+    els.systemMetricsNotes.classList.toggle("empty-state", notes.length === 0);
+    if (!notes.length) {
+      els.systemMetricsNotes.textContent = "Sem observações no momento.";
+      return;
+    }
+    notes.forEach((note) => {
+      const item = document.createElement("p");
+      item.textContent = note;
+      els.systemMetricsNotes.appendChild(item);
+    });
+  }
 }
 
 function renderSessions() {
+  if (!els.sessionsList) {
+    return;
+  }
   els.sessionsList.innerHTML = "";
   state.sessions.forEach((session) => {
     const wrapper = document.createElement("article");
@@ -1037,7 +1377,7 @@ function renderSessions() {
     openButton.type = "button";
     openButton.className = "session-open";
     const title = document.createElement("strong");
-    title.textContent = session.title || "Nova sessao";
+    title.textContent = session.title || "Nova Conversa";
     const preview = document.createElement("small");
     preview.textContent = lastTurn.slice(0, 120);
     openButton.append(title, preview);
@@ -1048,7 +1388,7 @@ function renderSessions() {
 
     const actions = document.createElement("div");
     actions.className = "session-actions";
-    const deleteButton = buildActionButton("Deletar", () => deleteSession(session.id || ""));
+    const deleteButton = buildActionButton("Excluir", () => deleteSession(session.id || ""));
     deleteButton.classList.add("danger-btn");
     actions.appendChild(deleteButton);
 
@@ -1058,6 +1398,9 @@ function renderSessions() {
 }
 
 function renderPlugins() {
+  if (!els.pluginsList) {
+    return;
+  }
   els.pluginsList.innerHTML = "";
   state.plugins.forEach((plugin) => {
     const wrapper = document.createElement("div");
@@ -1066,8 +1409,10 @@ function renderPlugins() {
       <div class="plugin-row">
         <div>
           <strong>${plugin.display_name}</strong>
-          <small>${plugin.kind} | ${plugin.safety_level}</small>
-          <div class="label" style="margin-top: 8px;">${plugin.capabilities.join(", ")}</div>
+          <small>${plugin.kind} • ${plugin.safety_level}</small>
+          <div class="composer-shortcuts" style="margin-top: 8px;">
+            ${plugin.capabilities.map((c) => `<span class="badge-tag">${c}</span>`).join(" ")}
+          </div>
         </div>
       </div>
     `;
@@ -1097,7 +1442,15 @@ function renderPlugins() {
     wrapper.querySelector(".plugin-row").appendChild(toggle);
     els.pluginsList.appendChild(wrapper);
   });
-  els.pluginCount.textContent = `${state.plugins.filter((item) => item.enabled).length}/${state.plugins.length}`;
+
+  const activeCount = state.plugins.filter((item) => item.enabled).length;
+  const countStr = `${activeCount}/${state.plugins.length}`;
+  if (els.pluginCount) {
+    els.pluginCount.textContent = countStr;
+  }
+  if (els.sidebarPluginCount) {
+    els.sidebarPluginCount.textContent = countStr;
+  }
 }
 
 function buildActionButton(label, handler) {
@@ -1141,10 +1494,14 @@ async function reorderQueueTo(orderedIds) {
       method: "POST",
       body: JSON.stringify({ ordered_ids: mergedIds }),
     });
-    els.musicMessage.textContent = response.message || "Fila reordenada.";
+    if (els.musicMessage) {
+      els.musicMessage.textContent = response.message || "Fila reordenada.";
+    }
     renderMusic(response.snapshot || state.music);
   } catch (error) {
-    els.musicMessage.textContent = `Falha ao reordenar fila: ${error.message}`;
+    if (els.musicMessage) {
+      els.musicMessage.textContent = `Falha ao reordenar fila: ${error.message}`;
+    }
     await refreshMusicStatus();
   }
 }
@@ -1165,6 +1522,9 @@ function reorderQueueByDrag(draggedId, targetId) {
 }
 
 function renderQueue(queue) {
+  if (!els.musicQueue) {
+    return;
+  }
   els.musicQueue.innerHTML = "";
   els.musicQueue.classList.toggle("empty-state", queue.length === 0);
   if (!queue.length) {
@@ -1184,10 +1544,9 @@ function renderQueue(queue) {
     dragHandle.textContent = "Arrastar";
     const textBlock = document.createElement("div");
     const title = document.createElement("strong");
-    title.textContent = `${String(index + 1).padStart(2, "0")} - ${item.titulo_original || item.titulo || "-"}`;
-    const meta = document.createElement("div");
-    meta.className = "music-item-meta";
-    meta.textContent = [item.artista, item.origem].filter(Boolean).join(" | ") || "sem origem";
+    title.textContent = `${String(index + 1).padStart(2, "0")} • ${item.titulo_original || item.titulo || "-"}`;
+    const meta = document.createElement("small");
+    meta.textContent = [item.artista, item.origem].filter(Boolean).join(" • ") || "sem origem";
     textBlock.append(title, meta);
     header.append(dragHandle, textBlock);
 
@@ -1226,10 +1585,13 @@ function renderQueue(queue) {
 }
 
 function renderHistory(history) {
+  if (!els.musicHistory) {
+    return;
+  }
   els.musicHistory.innerHTML = "";
   els.musicHistory.classList.toggle("empty-state", history.length === 0);
   if (!history.length) {
-    els.musicHistory.textContent = "Historico vazio.";
+    els.musicHistory.textContent = "Histórico vazio.";
     return;
   }
   history.forEach((item) => {
@@ -1238,9 +1600,8 @@ function renderHistory(history) {
     const title = document.createElement("strong");
     const trackName = item.titulo_original || item.titulo || "-";
     title.textContent = trackName;
-    const meta = document.createElement("div");
-    meta.className = "music-item-meta";
-    meta.textContent = `${item.motivo || "evento"} | ${item.origem || "origem desconhecida"}`;
+    const meta = document.createElement("small");
+    meta.textContent = `${item.motivo || "evento"} • ${item.origem || "desconhecida"}`;
     const actions = document.createElement("div");
     actions.className = "music-item-actions";
     if (trackName && trackName !== "-") {
@@ -1252,6 +1613,9 @@ function renderHistory(history) {
 }
 
 function renderDownloads(downloads) {
+  if (!els.musicDownloads) {
+    return;
+  }
   els.musicDownloads.innerHTML = "";
   els.musicDownloads.classList.toggle("empty-state", downloads.length === 0);
   if (!downloads.length) {
@@ -1263,9 +1627,8 @@ function renderDownloads(downloads) {
     wrapper.className = "music-item";
     const title = document.createElement("strong");
     title.textContent = item.source || "-";
-    const meta = document.createElement("div");
-    meta.className = "music-item-meta";
-    meta.textContent = `${item.kind || "download"}${item.in_progress ? " | baixando agora" : ""}`;
+    const meta = document.createElement("small");
+    meta.textContent = `${item.kind || "download"}${item.in_progress ? " • baixando..." : ""}`;
     wrapper.append(title, meta);
     if (item.id) {
       const actions = document.createElement("div");
@@ -1283,25 +1646,34 @@ function renderMusicLibrary(payload) {
   const items = Array.isArray(payload?.items) ? payload.items : [];
   const currentPath = payload?.current_path || "";
 
-  els.musicLibraryRoots.innerHTML = "";
-  roots.forEach((root) => {
-    const button = buildActionButton(root.label || root.id || "Pasta", () => openMusicLibrary(root.path || ""));
-    if ((root.path || "") === currentPath) {
-      button.disabled = true;
-    }
-    els.musicLibraryRoots.appendChild(button);
-  });
+  if (els.musicLibraryRoots) {
+    els.musicLibraryRoots.innerHTML = "";
+    roots.forEach((root) => {
+      const button = buildActionButton(root.label || root.id || "Pasta", () => openMusicLibrary(root.path || ""));
+      if ((root.path || "") === currentPath) {
+        button.disabled = true;
+      }
+      els.musicLibraryRoots.appendChild(button);
+    });
+  }
 
-  if (document.activeElement !== els.musicLibraryPath) {
+  if (els.musicLibraryPath && document.activeElement !== els.musicLibraryPath) {
     els.musicLibraryPath.value = currentPath;
   }
-  els.musicLibraryCurrent.textContent = currentPath || "Sem pasta aberta";
-  els.musicLibraryUpBtn.disabled = !payload?.parent_path;
+  if (els.musicLibraryCurrent) {
+    els.musicLibraryCurrent.textContent = currentPath || "Sem pasta aberta";
+  }
+  if (els.musicLibraryUpBtn) {
+    els.musicLibraryUpBtn.disabled = !payload?.parent_path;
+  }
 
+  if (!els.musicLibraryList) {
+    return;
+  }
   els.musicLibraryList.innerHTML = "";
   els.musicLibraryList.classList.toggle("empty-state", items.length === 0);
   if (!items.length) {
-    els.musicLibraryList.textContent = payload?.message || "Nenhum arquivo de audio ou playlist encontrado nesta pasta.";
+    els.musicLibraryList.textContent = payload?.message || "Nenhum arquivo de áudio ou playlist encontrado nesta pasta.";
     return;
   }
 
@@ -1310,18 +1682,14 @@ function renderMusicLibrary(payload) {
     wrapper.className = "music-item";
     const kindLabel =
       item.kind === "directory"
-        ? "Pasta"
+        ? "📁 Pasta"
         : item.kind === "playlist"
-          ? "Playlist"
-          : item.extension || "audio";
+          ? "📜 Playlist"
+          : "🎵 Áudio";
     const title = document.createElement("strong");
     title.textContent = item.name || "-";
-    const meta = document.createElement("div");
-    meta.className = "music-item-meta";
+    const meta = document.createElement("small");
     meta.textContent = kindLabel;
-    const path = document.createElement("div");
-    path.className = "music-item-path";
-    path.textContent = item.path || "";
     const actions = document.createElement("div");
     actions.className = "music-item-actions";
     if (item.kind === "directory") {
@@ -1334,20 +1702,57 @@ function renderMusicLibrary(payload) {
       actions.appendChild(buildActionButton("Fila", () => enqueueMusicLibraryPath(item.path || "", false)));
       actions.appendChild(buildActionButton("Tocar", () => enqueueMusicLibraryPath(item.path || "", true)));
     }
-    wrapper.append(title, meta);
-    if (item.path) {
-      wrapper.appendChild(path);
-    }
-    wrapper.appendChild(actions);
+    wrapper.append(title, meta, actions);
     els.musicLibraryList.appendChild(wrapper);
   });
+}
+
+function updateMiniPlayer(snapshot) {
+  if (!els.floatingMiniPlayer) {
+    return;
+  }
+  const hasTrack = Boolean(snapshot?.has_current && snapshot?.current_track);
+  const isPlaying = snapshot?.state === "tocando";
+  const trackName = snapshot?.current_track || "Nenhuma faixa";
+  const artistName = snapshot?.artist || (hasTrack ? "Mídia Local" : "Assistente Virtual");
+
+  if (els.miniPlayerTitle) {
+    els.miniPlayerTitle.textContent = trackName;
+  }
+  if (els.miniPlayerArtist) {
+    els.miniPlayerArtist.textContent = artistName;
+  }
+  if (els.miniPlayerPlayPauseBtn) {
+    els.miniPlayerPlayPauseBtn.textContent = isPlaying ? "⏸️" : "▶️";
+    els.miniPlayerPlayPauseBtn.dataset.musicCommand = isPlaying ? "pausar" : "continuar";
+    els.miniPlayerPlayPauseBtn.title = isPlaying ? "Pausar" : "Continuar";
+  }
+
+  // Sidebar badge sync
+  if (els.sidebarMusicPlayingBadge) {
+    els.sidebarMusicPlayingBadge.classList.toggle("hidden", !isPlaying);
+  }
+
+  // Vinyl disc spin animation sync
+  const vinylRecord = document.querySelector(".vinyl-record");
+  const waveBars = document.querySelector(".sound-wave-bars");
+  if (vinylRecord) {
+    vinylRecord.classList.toggle("playing", isPlaying);
+  }
+  if (waveBars) {
+    waveBars.classList.toggle("active", isPlaying);
+  }
+
+  // Show floating bar if has track and user didn't dismiss it, and we are not in music tab
+  const shouldShow = hasTrack && !state.miniPlayerDismissed && state.activeTab !== "music";
+  els.floatingMiniPlayer.classList.toggle("hidden", !shouldShow);
 }
 
 function renderMusic(snapshot) {
   state.music = snapshot || {};
   const pluginEnabled = Boolean(snapshot?.plugin_enabled);
   const bridgeAvailable = Boolean(snapshot?.bridge_available);
-  const currentTrack = snapshot?.current_track || "-";
+  const currentTrack = snapshot?.current_track || "Nenhuma faixa ativa";
   const artist = snapshot?.artist || "";
   const queue = Array.isArray(snapshot?.queue) ? snapshot.queue : [];
   const history = Array.isArray(snapshot?.history) ? snapshot.history : [];
@@ -1362,41 +1767,70 @@ function renderMusic(snapshot) {
   const progressAvailable = Boolean(snapshot?.progress_available) && durationMs > 0;
   const canSeek = Boolean(snapshot?.can_seek) && progressAvailable;
 
-  els.musicPluginBadge.textContent = pluginEnabled ? "Plugin ativo" : "Plugin desligado";
-  els.musicState.textContent = snapshot?.state || "-";
-  els.musicTrack.textContent = artist ? `${currentTrack} | ${artist}` : currentTrack;
-  els.musicVolume.textContent = `${volumePercent}%`;
-  els.musicBackend.textContent = snapshot?.playback_backend || "-";
-  els.musicOutput.textContent = snapshot?.output_device_label || "Padrao do sistema";
-  els.musicVolumeValue.textContent = `${volumePercent}%`;
-  els.musicQueueCount.textContent = `${queue.length} itens`;
-  els.musicHistoryCount.textContent = `${history.length} itens`;
-  els.musicDownloadsCount.textContent = `${pendingDownloads.length} itens`;
+  if (els.musicPluginBadge) {
+    els.musicPluginBadge.textContent = pluginEnabled ? "Plugin Ativo" : "Plugin Desligado";
+  }
+  if (els.musicState) {
+    els.musicState.textContent = snapshot?.state || "Parado";
+  }
+  if (els.musicTrack) {
+    els.musicTrack.textContent = artist ? `${currentTrack} - ${artist}` : currentTrack;
+  }
+  if (els.musicVolume) {
+    els.musicVolume.textContent = `${volumePercent}%`;
+  }
+  if (els.musicBackend) {
+    els.musicBackend.textContent = snapshot?.playback_backend || "-";
+  }
+  if (els.musicOutput) {
+    els.musicOutput.textContent = snapshot?.output_device_label || "Padrão";
+  }
+  if (els.musicVolumeValue) {
+    els.musicVolumeValue.textContent = `${volumePercent}%`;
+  }
+  if (els.musicQueueCount) {
+    els.musicQueueCount.textContent = `${queue.length} itens`;
+  }
+  if (els.musicHistoryCount) {
+    els.musicHistoryCount.textContent = `${history.length} itens`;
+  }
+  if (els.musicDownloadsCount) {
+    els.musicDownloadsCount.textContent = `${pendingDownloads.length} itens`;
+  }
 
-  if (document.activeElement !== els.musicVolumeSlider) {
+  if (els.musicVolumeSlider && document.activeElement !== els.musicVolumeSlider) {
     els.musicVolumeSlider.value = String(volumePercent);
   }
   paintMusicProgress(positionMs, durationMs, canSeek);
-  els.musicProgressStatus.textContent = canSeek
-    ? "Seek disponivel"
-    : progressAvailable
-      ? "Progresso ativo"
-      : snapshot?.has_current
-        ? "Sem progresso disponivel"
-        : "Sem faixa ativa";
-  els.musicProgress.disabled = !canSeek;
-  els.musicSeekBtn.disabled = !canSeek;
+  if (els.musicProgressStatus) {
+    els.musicProgressStatus.textContent = canSeek
+      ? "Reproduzindo com seek habilitado"
+      : progressAvailable
+        ? "Progresso contínuo"
+        : snapshot?.has_current
+          ? "Áudio ativo"
+          : "Aguardando comando de música";
+  }
+  if (els.musicProgress) {
+    els.musicProgress.disabled = !canSeek;
+  }
+  if (els.musicSeekBtn) {
+    els.musicSeekBtn.disabled = !canSeek;
+  }
   startMusicProgressTimer(snapshot, progressAvailable, canSeek);
   syncBrowserAudio(snapshot);
+  updateMiniPlayer(snapshot);
 
-  if (!bridgeAvailable) {
-    els.musicMessage.innerHTML = "O motor legado de musica nao foi encontrado neste runtime. Verifique a pasta <code>legacy_snapshot</code>.";
-  } else if (!pluginEnabled) {
-    els.musicMessage.innerHTML = "Ative o plugin <code>music_media</code> na lista de plugins para usar os comandos de musica.";
-  } else if (snapshot?.awaiting_auto_mode) {
-    els.musicMessage.textContent = 'A fila terminou. Use "Sim" para ativar o modo automatico ou "Nao" para recusar.';
-  } else {
-    els.musicMessage.textContent = "Comandos de musica prontos.";
+  if (els.musicMessage) {
+    if (!bridgeAvailable) {
+      els.musicMessage.innerHTML = "O motor legado de música não foi encontrado neste runtime. Verifique a pasta <code>legacy_snapshot</code>.";
+    } else if (!pluginEnabled) {
+      els.musicMessage.innerHTML = "Ative o plugin <code>music_media</code> na lista de plugins para usar os comandos de música.";
+    } else if (snapshot?.awaiting_auto_mode) {
+      els.musicMessage.textContent = 'A fila terminou. Use "Sim" para ativar o modo automático ou "Não" para recusar.';
+    } else {
+      els.musicMessage.textContent = "Comandos de música prontos para execução.";
+    }
   }
 
   renderQueue(queue);
@@ -1407,12 +1841,28 @@ function renderMusic(snapshot) {
 async function refreshStatus() {
   try {
     const payload = await api("/status");
-    els.apiStatus.textContent = "Online";
+    if (els.apiStatus) {
+      els.apiStatus.textContent = "Online";
+      els.apiStatus.className = "api-pill";
+    }
     renderNetworkAccess(payload.api || {});
-    els.modelStatus.textContent = payload.provider.loaded
-      ? `${payload.provider.model_name} ligado`
-      : `${payload.provider.model_name} desligado`;
-    els.sessionStatus.textContent = state.sessionId || payload.sessions.last_session_id || "Sem sessao";
+
+    const isLoaded = Boolean(payload.provider.loaded);
+    if (els.modelStatus) {
+      els.modelStatus.textContent = isLoaded
+        ? `${payload.provider.model_name} (Ativo)`
+        : `${payload.provider.model_name} (Desligado)`;
+    }
+    if (els.modelIndicatorBadge) {
+      els.modelIndicatorBadge.className = isLoaded ? "status-indicator-dot online" : "status-indicator-dot offline";
+    }
+    if (els.userStatusDot) {
+      els.userStatusDot.className = isLoaded ? "status-indicator-dot online" : "status-indicator-dot offline";
+    }
+
+    if (els.sessionStatus) {
+      els.sessionStatus.textContent = state.sessionId || payload.sessions.last_session_id || "Sem sessão";
+    }
     renderPerformanceStatus(payload.performance || {});
     if (payload.personality) {
       renderPersonality(payload.personality);
@@ -1424,11 +1874,32 @@ async function refreshStatus() {
       renderMusic(payload.music);
     }
   } catch (error) {
-    els.apiStatus.textContent = "Offline";
+    if (els.apiStatus) {
+      els.apiStatus.textContent = "Offline";
+      els.apiStatus.className = "mode-pill";
+    }
+    if (els.modelIndicatorBadge) {
+      els.modelIndicatorBadge.className = "status-indicator-dot offline";
+    }
     renderNetworkAccess({
-      firewall_hint: "A API nao respondeu. Verifique se o servidor esta rodando e se o Firewall do Windows nao bloqueou a porta 8765.",
+      firewall_hint: "A API não respondeu. Verifique se o servidor está rodando e se a porta 8765 está liberada.",
     });
     toast(`Falha ao atualizar status: ${error.message}`);
+  }
+}
+
+async function startNewSession() {
+  try {
+    const created = await api("/session/start", {
+      method: "POST",
+      body: JSON.stringify({ title: "Nova Conversa" }),
+    });
+    state.sessionId = created.session_id;
+    await loadSessions();
+    setActiveTab("chat");
+    toast("Nova conversa iniciada.");
+  } catch (error) {
+    toast(`Falha ao criar nova sessão: ${error.message}`);
   }
 }
 
@@ -1437,7 +1908,7 @@ async function loadSessions() {
   if (!state.sessions.length) {
     const created = await api("/session/start", {
       method: "POST",
-      body: JSON.stringify({ title: "Nova sessao" }),
+      body: JSON.stringify({ title: "Nova Conversa" }),
     });
     state.sessionId = created.session_id;
     state.sessions = await api("/session/list");
@@ -1451,8 +1922,12 @@ async function loadSessions() {
 async function loadSession(sessionId) {
   const payload = await api(`/session/${sessionId}`);
   state.sessionId = payload.id;
-  els.sessionStatus.textContent = state.sessionId;
-  els.chatTitle.textContent = payload.title || "Sessao";
+  if (els.sessionStatus) {
+    els.sessionStatus.textContent = state.sessionId;
+  }
+  if (els.chatTitle) {
+    els.chatTitle.textContent = payload.title || "Conversa Ativa";
+  }
   clearFeed();
   (payload.turns || []).forEach((turn) =>
     renderMessage(turn.role, turn.text, turn.sources || [], {
@@ -1469,7 +1944,7 @@ async function deleteSession(sessionId) {
   }
   const session = state.sessions.find((item) => item.id === sessionId);
   const title = session?.title || "esta conversa";
-  if (!window.confirm(`Deletar "${title}"? Esta acao nao pode ser desfeita.`)) {
+  if (!window.confirm(`Excluir "${title}"? Esta ação não pode ser desfeita.`)) {
     return;
   }
   const deletingCurrent = sessionId === state.sessionId;
@@ -1482,7 +1957,7 @@ async function deleteSession(sessionId) {
     toast(response.message || "Conversa removida.");
     await loadSessions();
   } catch (error) {
-    toast(`Falha ao deletar conversa: ${error.message}`);
+    toast(`Falha ao remover conversa: ${error.message}`);
   }
 }
 
@@ -1497,8 +1972,10 @@ async function loadKnowledgeEntries(query = els.knowledgeSearchInput.value.trim(
     const payload = await api(`/knowledge/entries${suffix}`);
     renderKnowledgeEntries(payload);
   } catch (error) {
-    els.knowledgeList.textContent = `Falha ao carregar memoria: ${error.message}`;
-    els.knowledgeList.classList.add("empty-state");
+    if (els.knowledgeList) {
+      els.knowledgeList.textContent = `Falha ao carregar memória: ${error.message}`;
+      els.knowledgeList.classList.add("empty-state");
+    }
   }
 }
 
@@ -1507,8 +1984,10 @@ async function loadDocuments() {
     const payload = await api("/documents");
     renderDocuments(payload);
   } catch (error) {
-    els.documentsList.textContent = `Falha ao carregar PDFs: ${error.message}`;
-    els.documentsList.classList.add("empty-state");
+    if (els.documentsList) {
+      els.documentsList.textContent = `Falha ao carregar PDFs: ${error.message}`;
+      els.documentsList.classList.add("empty-state");
+    }
   }
 }
 
@@ -1517,8 +1996,10 @@ async function loadTrainingStatus() {
     const payload = await api("/training/model/status");
     renderTrainingStatus(payload);
   } catch (error) {
-    els.trainingStatus.textContent = `Falha ao carregar status do treino: ${error.message}`;
-    els.trainingStatus.classList.add("empty-state");
+    if (els.trainingStatus) {
+      els.trainingStatus.textContent = `Falha ao carregar status do treino: ${error.message}`;
+      els.trainingStatus.classList.add("empty-state");
+    }
   }
 }
 
@@ -1529,8 +2010,10 @@ async function loadTrainingExamples(query = els.trainingSearchInput.value.trim()
     renderTrainingExamples(payload);
     renderTrainingStatus({ ...state.trainingStatus, counts: payload.counts || state.trainingStatus.counts || {} });
   } catch (error) {
-    els.trainingList.textContent = `Falha ao carregar treino: ${error.message}`;
-    els.trainingList.classList.add("empty-state");
+    if (els.trainingList) {
+      els.trainingList.textContent = `Falha ao carregar treino: ${error.message}`;
+      els.trainingList.classList.add("empty-state");
+    }
   }
 }
 
@@ -1540,8 +2023,10 @@ async function loadPersonality() {
     renderPersonality(payload);
   } catch (error) {
     recordClientError("personality_load", error);
-    els.personalityStylesList.textContent = `Falha ao carregar estilos: ${error.message}`;
-    els.personalityStylesList.classList.add("empty-state");
+    if (els.personalityStylesList) {
+      els.personalityStylesList.textContent = `Falha ao carregar estilos: ${error.message}`;
+      els.personalityStylesList.classList.add("empty-state");
+    }
   }
 }
 
@@ -1559,7 +2044,7 @@ async function savePersonality(event) {
         custom_instructions: els.personalityCustomInput.value.trim(),
       }),
     });
-    toast(response.message || "Estilo atualizado.");
+    toast(response.message || "Estilo atualizado com sucesso.");
     renderPersonality(response.personality || state.personality);
     await refreshStatus();
   } catch (error) {
@@ -1570,13 +2055,13 @@ async function savePersonality(event) {
   }
 }
 
-async function copyText(text, successMessage = "Copiado.") {
+async function copyText(text, successMessage = "Copiado para a área de transferência.") {
   try {
     await navigator.clipboard.writeText(text);
     toast(successMessage);
   } catch (error) {
     recordClientError("clipboard", error, { text_preview: String(text || "").slice(0, 200) });
-    toast("Nao consegui copiar automaticamente. Selecione o texto manualmente.");
+    toast("Não consegui copiar automaticamente. Selecione o texto manualmente.");
   }
 }
 
@@ -1585,23 +2070,25 @@ async function loadDiagnosticsErrors() {
     const payload = await api("/diagnostics/errors?limit=100");
     renderDiagnosticsErrors(payload);
   } catch (error) {
-    els.diagnosticsErrorsList.textContent = `Falha ao carregar erros: ${error.message}`;
-    els.diagnosticsErrorsList.classList.add("empty-state");
+    if (els.diagnosticsErrorsList) {
+      els.diagnosticsErrorsList.textContent = `Falha ao carregar erros: ${error.message}`;
+      els.diagnosticsErrorsList.classList.add("empty-state");
+    }
   }
 }
 
 async function copyVisibleErrors() {
   if (!state.diagnosticsErrors.length) {
-    toast("Nao ha erros visiveis para copiar.");
+    toast("Não há erros registrados para copiar.");
     return;
   }
-  await copyText(state.diagnosticsErrors.map(diagnosticsErrorText).join("\n\n---\n\n"), "Pacote de erros copiado.");
+  await copyText(state.diagnosticsErrors.map(diagnosticsErrorText).join("\n\n---\n\n"), "Logs de erros copiados.");
 }
 
 async function clearDiagnosticsErrors(olderThanDays = null) {
   const message =
     olderThanDays === null
-      ? "Limpar todo o historico de erros?"
+      ? "Limpar todo o histórico de diagnósticos?"
       : `Apagar erros com mais de ${olderThanDays} dia(s)?`;
   if (!window.confirm(message)) {
     return;
@@ -1609,7 +2096,7 @@ async function clearDiagnosticsErrors(olderThanDays = null) {
   const suffix = olderThanDays === null ? "" : `?older_than_days=${encodeURIComponent(olderThanDays)}`;
   try {
     const payload = await api(`/diagnostics/errors${suffix}`, { method: "DELETE" });
-    toast(payload.message || "Historico de erros atualizado.");
+    toast(payload.message || "Histórico atualizado.");
     await loadDiagnosticsErrors();
   } catch (error) {
     toast(`Falha ao limpar erros: ${error.message}`);
@@ -1622,9 +2109,13 @@ async function loadSystemMetrics() {
     renderSystemMetrics(payload);
   } catch (error) {
     recordClientError("system_metrics", error);
-    els.systemMetricsUpdated.textContent = "Falha na leitura";
-    els.systemMetricsNotes.textContent = `Falha ao carregar monitor: ${error.message}`;
-    els.systemMetricsNotes.classList.add("empty-state");
+    if (els.systemMetricsUpdated) {
+      els.systemMetricsUpdated.textContent = "Falha na leitura";
+    }
+    if (els.systemMetricsNotes) {
+      els.systemMetricsNotes.textContent = `Falha ao carregar telemetria: ${error.message}`;
+      els.systemMetricsNotes.classList.add("empty-state");
+    }
   }
 }
 
@@ -1636,7 +2127,9 @@ async function refreshMusicStatus() {
     const snapshot = await api("/music/status");
     renderMusic(snapshot);
   } catch (error) {
-    els.musicMessage.textContent = `Falha ao atualizar musica: ${error.message}`;
+    if (els.musicMessage) {
+      els.musicMessage.textContent = `Falha ao atualizar música: ${error.message}`;
+    }
   }
 }
 
@@ -1646,8 +2139,10 @@ async function openMusicLibrary(path = "") {
     const payload = await api(`/music/library${query}`);
     renderMusicLibrary(payload);
   } catch (error) {
-    els.musicLibraryList.textContent = `Falha ao abrir pasta: ${error.message}`;
-    els.musicLibraryList.classList.add("empty-state");
+    if (els.musicLibraryList) {
+      els.musicLibraryList.textContent = `Falha ao abrir pasta: ${error.message}`;
+      els.musicLibraryList.classList.add("empty-state");
+    }
   }
 }
 
@@ -1664,13 +2159,17 @@ async function enqueueMusicLibraryPath(path, playNow) {
       method: "POST",
       body: JSON.stringify({ path, play_now: Boolean(playNow) }),
     });
-    els.musicMessage.textContent = response.message || "Caminho local enviado para a fila.";
+    if (els.musicMessage) {
+      els.musicMessage.textContent = response.message || "Faixa local enviada para a fila.";
+    }
     renderMusic(response.snapshot || state.music);
     if (state.musicLibrary?.current_path) {
       await refreshMusicLibraryCurrent();
     }
   } catch (error) {
-    els.musicMessage.textContent = `Falha ao adicionar caminho local: ${error.message}`;
+    if (els.musicMessage) {
+      els.musicMessage.textContent = `Falha ao adicionar caminho local: ${error.message}`;
+    }
   }
 }
 
@@ -1685,7 +2184,7 @@ async function refreshKnowledgeEntry(entryId) {
     toast(response.message || "Entrada atualizada.");
     await loadKnowledgeEntries(els.knowledgeSearchInput.value.trim());
   } catch (error) {
-    toast(`Falha ao atualizar memoria: ${error.message}`);
+    toast(`Falha ao atualizar memória: ${error.message}`);
   }
 }
 
@@ -1700,7 +2199,7 @@ async function deleteKnowledgeEntry(entryId) {
     toast(response.message || "Entrada removida.");
     await loadKnowledgeEntries(els.knowledgeSearchInput.value.trim());
   } catch (error) {
-    toast(`Falha ao remover memoria: ${error.message}`);
+    toast(`Falha ao remover memória: ${error.message}`);
   }
 }
 
@@ -1708,7 +2207,7 @@ async function uploadDocument(event) {
   event.preventDefault();
   const file = els.documentsUploadInput.files?.[0];
   if (!file) {
-    toast("Escolha um PDF para importar.");
+    toast("Escolha um arquivo PDF para importar.");
     return;
   }
   const formData = new FormData();
@@ -1719,7 +2218,7 @@ async function uploadDocument(event) {
       method: "POST",
       body: formData,
     });
-    toast(response.message || "PDF importado.");
+    toast(response.message || "PDF importado e indexado.");
     els.documentsUploadInput.value = "";
     await loadDocuments();
   } catch (error) {
@@ -1752,7 +2251,7 @@ async function deleteDocument(documentId) {
     const response = await api(`/documents/${encodeURIComponent(documentId)}`, {
       method: "DELETE",
     });
-    toast(response.message || "PDF removido.");
+    toast(response.message || "PDF removido da biblioteca.");
     await loadDocuments();
   } catch (error) {
     toast(`Falha ao remover PDF: ${error.message}`);
@@ -1770,7 +2269,7 @@ async function createTrainingExample(event) {
   event.preventDefault();
   const query = els.trainingQueryInput.value.trim();
   if (!query) {
-    toast("Escreva a pergunta exemplo antes de salvar.");
+    toast("Digite a pergunta exemplo antes de salvar.");
     return;
   }
   const payload = {
@@ -1790,7 +2289,7 @@ async function createTrainingExample(event) {
       method: "POST",
       body: JSON.stringify(payload),
     });
-    toast(response.message || "Exemplo de treino salvo.");
+    toast(response.message || "Exemplo de treino salvo com sucesso.");
     els.trainingExampleForm.reset();
     await Promise.all([loadTrainingStatus(), loadTrainingExamples(els.trainingSearchInput.value.trim())]);
   } catch (error) {
@@ -1823,7 +2322,7 @@ async function trainAuxiliaryRouter() {
       method: "POST",
       body: JSON.stringify({}),
     });
-    toast(response.message || "Roteador auxiliar treinado.");
+    toast(response.message || "Roteador auxiliar treinado com sucesso!");
     renderTrainingStatus(response.status || state.trainingStatus);
     await loadTrainingExamples(els.trainingSearchInput.value.trim());
   } catch (error) {
@@ -1834,26 +2333,352 @@ async function trainAuxiliaryRouter() {
 }
 
 async function sendMessage(event) {
-  event.preventDefault();
+  if (event) {
+    event.preventDefault();
+  }
   const message = els.messageInput.value.trim();
   if (!message) {
     return;
   }
   state.chatQueue.push({ message });
-  updateChatQueueState(state.chatQueueRunning ? "Pergunta adicionada a fila." : "Pergunta recebida.");
+  updateChatQueueState(state.chatQueueRunning ? "Pergunta adicionada à fila." : "Pergunta recebida.");
   renderMessage("user", message);
   els.messageInput.value = "";
+  els.messageInput.style.height = "auto";
   processChatQueue();
 }
 
 async function refreshChatAfterResponse() {
   try {
     await refreshStatus();
-    await loadKnowledgeEntries(els.knowledgeSearchInput.value.trim());
+    await loadKnowledgeEntries(els.knowledgeSearchInput?.value?.trim() || "");
     state.sessions = await api("/session/list");
     renderSessions();
   } catch (error) {
-    toast(`Resposta concluida, mas falhei ao atualizar paineis: ${error.message}`);
+    toast(`Resposta concluída, mas falhei ao atualizar painéis: ${error.message}`);
+  }
+}
+
+function createThinkingMessageElement() {
+  const node = els.messageTemplate.content.firstElementChild.cloneNode(true);
+  node.classList.add("assistant", "thinking-active");
+
+  const avatar = node.querySelector(".bubble-avatar");
+  if (avatar) {
+    avatar.textContent = "✦";
+    avatar.classList.add("sparkle-icon");
+  }
+
+  const roleLabel = node.querySelector(".bubble-role");
+  if (roleLabel) {
+    roleLabel.textContent = "Assistente Virtual";
+  }
+
+  const timeLabel = node.querySelector(".bubble-time");
+  if (timeLabel) {
+    timeLabel.textContent = new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  }
+
+  const textContainer = node.querySelector(".bubble-text");
+  textContainer.innerHTML = "";
+
+  const thinkingCard = document.createElement("div");
+  thinkingCard.className = "ai-thinking-card";
+
+  const pill = document.createElement("div");
+  pill.className = "ai-working-pill";
+  pill.setAttribute("tabindex", "0");
+  pill.setAttribute("role", "button");
+  pill.setAttribute("aria-label", "Ver etapas em andamento da IA");
+
+  const loaderIcon = document.createElement("div");
+  loaderIcon.className = "ai-loader-icon";
+  loaderIcon.innerHTML = `
+    <div class="ai-pulse-dots">
+      <span></span><span></span><span></span>
+    </div>
+  `;
+
+  const statusLabel = document.createElement("span");
+  statusLabel.className = "ai-status-label";
+  statusLabel.textContent = "IA analisando a solicitação...";
+
+  const chevron = document.createElement("span");
+  chevron.className = "ai-pill-chevron";
+  chevron.textContent = "▾";
+
+  pill.append(loaderIcon, statusLabel, chevron);
+
+  const popover = document.createElement("div");
+  popover.className = "ai-steps-popover hidden";
+
+  const popoverHeader = document.createElement("div");
+  popoverHeader.className = "ai-popover-header";
+  popoverHeader.innerHTML = `
+    <div class="ai-popover-title">
+      <span>✦</span>
+      <span>Etapas da IA</span>
+    </div>
+    <span class="ai-popover-count">1 etapa</span>
+  `;
+
+  const timeline = document.createElement("div");
+  timeline.className = "ai-steps-timeline";
+
+  popover.append(popoverHeader, timeline);
+  thinkingCard.append(pill, popover);
+  textContainer.appendChild(thinkingCard);
+
+  let isHovered = false;
+  let isPinned = false;
+
+  function updatePopoverVisibility() {
+    popover.classList.toggle("hidden", !(isHovered || isPinned));
+    pill.classList.toggle("open", isHovered || isPinned);
+  }
+
+  pill.addEventListener("mouseenter", () => {
+    isHovered = true;
+    updatePopoverVisibility();
+  });
+  pill.addEventListener("mouseleave", () => {
+    isHovered = false;
+    updatePopoverVisibility();
+  });
+  pill.addEventListener("click", (e) => {
+    e.stopPropagation();
+    isPinned = !isPinned;
+    updatePopoverVisibility();
+  });
+  document.addEventListener("click", (e) => {
+    if (!thinkingCard.contains(e.target) && isPinned) {
+      isPinned = false;
+      updatePopoverVisibility();
+    }
+  });
+
+  els.chatFeed.appendChild(node);
+  updateHeroWelcomeVisibility();
+  els.chatFeed.scrollTop = els.chatFeed.scrollHeight;
+
+  const recordedSteps = [];
+
+  function addStep(step) {
+    recordedSteps.push(step);
+    statusLabel.textContent = step.label || "Processando...";
+
+    const countEl = popoverHeader.querySelector(".ai-popover-count");
+    if (countEl) {
+      countEl.textContent = `${recordedSteps.length} etapa${recordedSteps.length === 1 ? "" : "s"}`;
+    }
+
+    timeline.querySelectorAll(".ai-step-item").forEach((item) => {
+      item.classList.remove("active");
+      item.classList.add("completed");
+      const icon = item.querySelector(".ai-step-icon");
+      if (icon) icon.textContent = "✓";
+    });
+
+    const item = document.createElement("div");
+    item.className = "ai-step-item active";
+
+    const icon = document.createElement("div");
+    icon.className = "ai-step-icon";
+    icon.textContent = "⏳";
+
+    const body = document.createElement("div");
+    body.className = "ai-step-body";
+
+    const label = document.createElement("span");
+    label.className = "ai-step-label";
+    label.textContent = step.label || "Etapa";
+
+    const detail = document.createElement("span");
+    detail.className = "ai-step-detail";
+    detail.textContent = step.detail || "";
+
+    body.append(label, detail);
+    item.append(icon, body);
+    timeline.appendChild(item);
+
+    timeline.scrollTop = timeline.scrollHeight;
+    els.chatFeed.scrollTop = els.chatFeed.scrollHeight;
+  }
+
+  function finish(finalResult) {
+    node.classList.remove("thinking-active");
+    textContainer.innerHTML = "";
+
+    if (recordedSteps.length > 1) {
+      const toolsBadge = document.createElement("button");
+      toolsBadge.type = "button";
+      toolsBadge.className = "ai-tools-used-badge";
+      toolsBadge.innerHTML = `<span class="badge-icon">✦</span> ${recordedSteps.length} etapas executadas <span class="ai-pill-chevron">▾</span>`;
+
+      const staticPopover = document.createElement("div");
+      staticPopover.className = "ai-steps-popover hidden";
+      staticPopover.innerHTML = `
+        <div class="ai-popover-header">
+          <div class="ai-popover-title"><span>✓</span><span>Histórico de Execução</span></div>
+          <span class="ai-popover-count">${recordedSteps.length} etapas</span>
+        </div>
+      `;
+      const staticTimeline = document.createElement("div");
+      staticTimeline.className = "ai-steps-timeline";
+      recordedSteps.forEach((s) => {
+        const row = document.createElement("div");
+        row.className = "ai-step-item completed";
+        const iconWrap = document.createElement("div");
+        iconWrap.className = "ai-step-icon";
+        iconWrap.textContent = "✓";
+        const bodyWrap = document.createElement("div");
+        bodyWrap.className = "ai-step-body";
+        const labelWrap = document.createElement("span");
+        labelWrap.className = "ai-step-label";
+        labelWrap.textContent = s.label || "Etapa";
+        const detailWrap = document.createElement("span");
+        detailWrap.className = "ai-step-detail";
+        detailWrap.textContent = s.detail || "";
+        bodyWrap.append(labelWrap, detailWrap);
+        row.append(iconWrap, bodyWrap);
+        staticTimeline.appendChild(row);
+      });
+      staticPopover.appendChild(staticTimeline);
+
+      let badgeOpen = false;
+      toolsBadge.addEventListener("click", (e) => {
+        e.stopPropagation();
+        badgeOpen = !badgeOpen;
+        staticPopover.classList.toggle("hidden", !badgeOpen);
+      });
+      document.addEventListener("click", (e) => {
+        if (!toolsBadge.contains(e.target) && !staticPopover.contains(e.target) && badgeOpen) {
+          badgeOpen = false;
+          staticPopover.classList.add("hidden");
+        }
+      });
+
+      const badgeWrap = document.createElement("div");
+      badgeWrap.style.position = "relative";
+      badgeWrap.style.display = "inline-block";
+      badgeWrap.style.width = "100%";
+      badgeWrap.append(toolsBadge, staticPopover);
+      textContainer.appendChild(badgeWrap);
+    }
+
+    textContainer.appendChild(renderMarkdown(finalResult.answer || ""));
+
+    const meta = node.querySelector(".bubble-meta");
+    const metaLabel = describeCacheOrigin(finalResult.cache_origin || "");
+    if (metaLabel && meta) {
+      meta.textContent = metaLabel;
+      meta.classList.remove("hidden");
+    }
+
+    const sourcesRoot = node.querySelector(".bubble-sources");
+    if (sourcesRoot && Array.isArray(finalResult.sources) && finalResult.sources.length) {
+      finalResult.sources.forEach((source) => {
+        const item = document.createElement("div");
+        item.className = "source";
+        const label = describeSource(source);
+        const url = source.url || "";
+        const snippet = source.snippet || "";
+        item.innerHTML = url
+          ? `<a href="${url}" target="_blank" rel="noreferrer">${label}</a><div>${snippet}</div>`
+          : `<strong>${label}</strong><div>${snippet}</div>`;
+        sourcesRoot.appendChild(item);
+      });
+    }
+
+    if (finalResult.assistant_turn_id) {
+      node.querySelector(".bubble-body-col").appendChild(buildFeedbackControls(finalResult.assistant_turn_id, {}));
+    }
+
+    els.chatFeed.scrollTop = els.chatFeed.scrollHeight;
+  }
+
+  function fail(errorMessage) {
+    node.classList.remove("thinking-active");
+    textContainer.innerHTML = "";
+    const errorP = document.createElement("p");
+    errorP.className = "diagnostics-message";
+    errorP.textContent = `Não consegui responder esta pergunta: ${errorMessage}`;
+    textContainer.appendChild(errorP);
+    els.chatFeed.scrollTop = els.chatFeed.scrollHeight;
+  }
+
+  return { addStep, finish, fail };
+}
+
+async function executeChatStream(userMessage, onStep) {
+  try {
+    const response = await fetch("/chat/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ session_id: state.sessionId || null, message: userMessage }),
+    });
+
+    if (!response.ok || !response.body) {
+      throw new Error(`Falha no stream: HTTP ${response.status}`);
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder("utf-8");
+    let buffer = "";
+    let finalResult = null;
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      buffer += decoder.decode(value, { stream: true });
+
+      const blocks = buffer.split("\n\n");
+      buffer = blocks.pop() || "";
+
+      for (const block of blocks) {
+        if (!block.trim()) {
+          continue;
+        }
+        let eventType = "message";
+        let dataStr = "";
+        const lines = block.split("\n");
+        for (const line of lines) {
+          if (line.startsWith("event: ")) {
+            eventType = line.slice(7).trim();
+          } else if (line.startsWith("data: ")) {
+            dataStr = line.slice(6).trim();
+          }
+        }
+        if (dataStr) {
+          try {
+            const data = JSON.parse(dataStr);
+            if (eventType === "step") {
+              onStep(data);
+            } else if (eventType === "result") {
+              finalResult = data;
+            } else if (eventType === "error") {
+              throw new Error(data.message || "Erro durante o processamento.");
+            }
+          } catch {
+            // parse fallback
+          }
+        }
+      }
+    }
+
+    if (finalResult) {
+      return finalResult;
+    }
+    throw new Error("Stream encerrado sem resposta.");
+  } catch (streamError) {
+    onStep({ stage: "fallback", label: "Consultando assistente...", detail: "Executando requisição direta" });
+    const fallbackPayload = await api("/chat/message", {
+      method: "POST",
+      body: JSON.stringify({ session_id: state.sessionId || null, message: userMessage }),
+    });
+    return fallbackPayload;
   }
 }
 
@@ -1867,28 +2692,34 @@ async function processChatQueue() {
     while (state.chatQueue.length) {
       const item = state.chatQueue.shift();
       updateChatQueueState("Orquestrando resposta...");
+
+      const thinking = createThinkingMessageElement();
+      thinking.addStep({
+        stage: "start",
+        label: "Analisando a solicitação...",
+        detail: "Iniciando processamento da IA",
+      });
+
       try {
-        const payload = await api("/chat/message", {
-          method: "POST",
-          body: JSON.stringify({ session_id: state.sessionId || null, message: item.message }),
+        const payload = await executeChatStream(item.message, (step) => {
+          thinking.addStep(step);
+          updateChatQueueState(step.label || "Orquestrando resposta...");
         });
+
         state.sessionId = payload.session_id;
-        renderMessage("assistant", payload.answer, payload.sources || [], {
-          cacheOrigin: payload.cache_origin || "",
-          turnId: payload.assistant_turn_id || "",
-          feedback: {},
-        });
+        thinking.finish(payload);
+
         if (payload.cache_origin === "stable_store") {
-          updateChatQueueState("Resposta servida da memoria compartilhada.");
+          updateChatQueueState("Resposta da memória estável.");
         } else if (payload.cache_origin === "memory_cache") {
-          updateChatQueueState("Resposta servida do cache em memoria.");
+          updateChatQueueState("Resposta do cache de memória.");
         } else {
-          updateChatQueueState("Resposta concluida ao vivo.");
+          updateChatQueueState("Resposta concluída ao vivo.");
         }
         await refreshChatAfterResponse();
       } catch (error) {
-        renderMessage("assistant", `Nao consegui responder esta pergunta: ${error.message}`);
-        updateChatQueueState("Falha ao responder uma pergunta.");
+        thinking.fail(error.message);
+        updateChatQueueState("Falha ao responder pergunta.");
         toast(error.message);
       }
     }
@@ -1903,14 +2734,20 @@ async function sendMusicCommand(command) {
   if (!payload) {
     return;
   }
-  els.musicSendBtn.disabled = true;
-  els.musicMessage.textContent = "Executando comando de musica...";
+  if (els.musicSendBtn) {
+    els.musicSendBtn.disabled = true;
+  }
+  if (els.musicMessage) {
+    els.musicMessage.textContent = "Executando comando de música...";
+  }
   try {
     const response = await api("/music/command", {
       method: "POST",
       body: JSON.stringify({ command: payload }),
     });
-    els.musicMessage.textContent = response.message || "Comando executado.";
+    if (els.musicMessage) {
+      els.musicMessage.textContent = response.message || "Comando executado.";
+    }
     if (response.snapshot) {
       renderMusic(response.snapshot);
     } else {
@@ -1919,13 +2756,17 @@ async function sendMusicCommand(command) {
     if (state.musicLibrary?.current_path) {
       await refreshMusicLibraryCurrent();
     }
-    if (!command) {
+    if (!command && els.musicCommandInput) {
       els.musicCommandInput.value = "";
     }
   } catch (error) {
-    els.musicMessage.textContent = `Falha ao executar comando: ${error.message}`;
+    if (els.musicMessage) {
+      els.musicMessage.textContent = `Falha ao executar comando: ${error.message}`;
+    }
   } finally {
-    els.musicSendBtn.disabled = false;
+    if (els.musicSendBtn) {
+      els.musicSendBtn.disabled = false;
+    }
   }
 }
 
@@ -1938,10 +2779,14 @@ async function removeQueueItem(itemId) {
       method: "POST",
       body: JSON.stringify({ item_id: itemId }),
     });
-    els.musicMessage.textContent = response.message || "Item removido da fila.";
+    if (els.musicMessage) {
+      els.musicMessage.textContent = response.message || "Item removido da fila.";
+    }
     renderMusic(response.snapshot || state.music);
   } catch (error) {
-    els.musicMessage.textContent = `Falha ao remover item da fila: ${error.message}`;
+    if (els.musicMessage) {
+      els.musicMessage.textContent = `Falha ao remover item da fila: ${error.message}`;
+    }
   }
 }
 
@@ -1965,20 +2810,28 @@ async function removeDownloadJob(jobId) {
       method: "POST",
       body: JSON.stringify({ job_id: jobId }),
     });
-    els.musicMessage.textContent = response.message || "Download removido.";
+    if (els.musicMessage) {
+      els.musicMessage.textContent = response.message || "Download removido.";
+    }
     renderMusic(response.snapshot || state.music);
   } catch (error) {
-    els.musicMessage.textContent = `Falha ao remover download: ${error.message}`;
+    if (els.musicMessage) {
+      els.musicMessage.textContent = `Falha ao remover download: ${error.message}`;
+    }
   }
 }
 
 async function clearDownloads() {
   try {
     const response = await api("/music/downloads/clear", { method: "POST" });
-    els.musicMessage.textContent = response.message || "Downloads pendentes limpos.";
+    if (els.musicMessage) {
+      els.musicMessage.textContent = response.message || "Downloads pendentes limpos.";
+    }
     renderMusic(response.snapshot || state.music);
   } catch (error) {
-    els.musicMessage.textContent = `Falha ao limpar downloads: ${error.message}`;
+    if (els.musicMessage) {
+      els.musicMessage.textContent = `Falha ao limpar downloads: ${error.message}`;
+    }
   }
 }
 
@@ -1988,10 +2841,14 @@ async function setMusicVolume() {
       method: "POST",
       body: JSON.stringify({ percent: Number(els.musicVolumeSlider.value) }),
     });
-    els.musicMessage.textContent = response.message || "Volume atualizado.";
+    if (els.musicMessage) {
+      els.musicMessage.textContent = response.message || "Volume atualizado.";
+    }
     renderMusic(response.snapshot || state.music);
   } catch (error) {
-    els.musicMessage.textContent = `Falha ao ajustar volume: ${error.message}`;
+    if (els.musicMessage) {
+      els.musicMessage.textContent = `Falha ao ajustar volume: ${error.message}`;
+    }
   }
 }
 
@@ -2004,10 +2861,14 @@ async function seekMusic() {
       method: "POST",
       body: JSON.stringify({ position_ms: Number(els.musicProgress.value) }),
     });
-    els.musicMessage.textContent = response.message || "Posicao atualizada.";
+    if (els.musicMessage) {
+      els.musicMessage.textContent = response.message || "Posição atualizada.";
+    }
     renderMusic(response.snapshot || state.music);
   } catch (error) {
-    els.musicMessage.textContent = `Falha ao ajustar posicao: ${error.message}`;
+    if (els.musicMessage) {
+      els.musicMessage.textContent = `Falha ao ajustar posição: ${error.message}`;
+    }
   }
 }
 
@@ -2026,7 +2887,7 @@ async function togglePerformanceMode() {
   const currentMode = els.toggleLightModeBtn.dataset.activeMode || "normal";
   const targetMode = currentMode === "light" ? "normal" : "light";
   els.toggleLightModeBtn.disabled = true;
-  toast(targetMode === "light" ? "Ativando modo leve..." : "Voltando ao modo normal...");
+  toast(targetMode === "light" ? "Ativando Modo Leve..." : "Voltando ao Modo Normal...");
   try {
     const payload = await api("/performance/mode", {
       method: "POST",
@@ -2055,6 +2916,7 @@ function wireEvents() {
       tab: state.activeTab,
     };
   });
+
   window.addEventListener("error", (event) => {
     recordClientError("browser_error", event.error || event.message, {
       filename: event.filename,
@@ -2062,112 +2924,270 @@ function wireEvents() {
       colno: event.colno,
     });
   });
+
   window.addEventListener("unhandledrejection", (event) => {
-    recordClientError("unhandled_rejection", event.reason || "Promise rejeitada sem tratamento.");
+    recordClientError("unhandled_rejection", event.reason || "Promise rejeitada.");
   });
+
+  // Tab navigation
   els.tabButtons.forEach((button) => {
     button.addEventListener("click", () => setActiveTab(button.dataset.tabTarget || FALLBACK_TAB));
   });
-  setActiveTab(state.activeTab);
-  document.getElementById("refreshStatusBtn").addEventListener("click", refreshStatus);
-  document.getElementById("refreshSessionsBtn").addEventListener("click", loadSessions);
-  document.getElementById("refreshPluginsBtn").addEventListener("click", loadPlugins);
-  document.getElementById("newSessionBtn").addEventListener("click", async () => {
-    const created = await api("/session/start", {
-      method: "POST",
-      body: JSON.stringify({ title: "Nova sessao" }),
+
+  // Mobile sidebar drawer
+  if (els.sidebarOpenBtn) {
+    els.sidebarOpenBtn.addEventListener("click", openMobileSidebar);
+  }
+  if (els.sidebarCloseBtn) {
+    els.sidebarCloseBtn.addEventListener("click", closeMobileSidebar);
+  }
+  if (els.sidebarBackdrop) {
+    els.sidebarBackdrop.addEventListener("click", closeMobileSidebar);
+  }
+
+  // Quick action buttons
+  if (els.quickNewChatBtn) {
+    els.quickNewChatBtn.addEventListener("click", startNewSession);
+  }
+  if (els.topbarNewSessionBtn) {
+    els.topbarNewSessionBtn.addEventListener("click", startNewSession);
+  }
+  if (els.topbarHardwareBtn) {
+    els.topbarHardwareBtn.addEventListener("click", () => setActiveTab("monitor"));
+  }
+  if (els.topbarMusicBtn) {
+    els.topbarMusicBtn.addEventListener("click", () => setActiveTab("music"));
+  }
+
+  // Floating Mini Player Events
+  if (els.miniPlayerOpenTabBtn) {
+    els.miniPlayerOpenTabBtn.addEventListener("click", () => setActiveTab("music"));
+  }
+  if (els.miniPlayerAudioHereBtn) {
+    els.miniPlayerAudioHereBtn.addEventListener("click", playBrowserAudioHere);
+  }
+  if (els.miniPlayerCloseBtn) {
+    els.miniPlayerCloseBtn.addEventListener("click", () => {
+      state.miniPlayerDismissed = true;
+      if (els.floatingMiniPlayer) {
+        els.floatingMiniPlayer.classList.add("hidden");
+      }
     });
-    state.sessionId = created.session_id;
-    await loadSessions();
-    toast("Nova sessao criada.");
-  });
-  document.getElementById("enableModelBtn").addEventListener("click", () => toggleModel(true));
-  document.getElementById("disableModelBtn").addEventListener("click", () => toggleModel(false));
-  els.toggleLightModeBtn.addEventListener("click", togglePerformanceMode);
-  document.getElementById("composer").addEventListener("submit", sendMessage);
-  els.messageInput.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && !event.shiftKey) {
+  }
+
+  // Composer Quick Tool Buttons
+  if (els.composerAttachPdfBtn) {
+    els.composerAttachPdfBtn.addEventListener("click", () => {
+      setActiveTab("documents");
+      if (els.documentsUploadInput) {
+        els.documentsUploadInput.click();
+      }
+    });
+  }
+  if (els.composerMusicShortcutBtn) {
+    els.composerMusicShortcutBtn.addEventListener("click", () => {
+      els.messageInput.value = "Tocar ";
+      els.messageInput.focus();
+    });
+  }
+  if (els.composerHardwareShortcutBtn) {
+    els.composerHardwareShortcutBtn.addEventListener("click", () => {
+      els.messageInput.value = "Como está o uso de hardware, CPU, RAM e temperatura do notebook?";
+      els.messageInput.focus();
+    });
+  }
+
+  // Auto-expanding textarea in composer
+  if (els.messageInput) {
+    els.messageInput.addEventListener("input", () => {
+      els.messageInput.style.height = "auto";
+      els.messageInput.style.height = `${Math.min(els.messageInput.scrollHeight, 180)}px`;
+    });
+  }
+
+  // Keyboard shortcut Ctrl+N for new chat
+  window.addEventListener("keydown", (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "n") {
       event.preventDefault();
-      document.getElementById("composer").requestSubmit();
+      startNewSession();
     }
   });
-  els.musicForm.addEventListener("submit", (event) => {
-    event.preventDefault();
-    sendMusicCommand();
-  });
+
+  // Buttons & Form binds
+  const refreshStatusEl = document.getElementById("refreshStatusBtn");
+  if (refreshStatusEl) refreshStatusEl.addEventListener("click", refreshStatus);
+
+  const refreshSessionsEl = document.getElementById("refreshSessionsBtn");
+  if (refreshSessionsEl) refreshSessionsEl.addEventListener("click", loadSessions);
+
+  const refreshPluginsEl = document.getElementById("refreshPluginsBtn");
+  if (refreshPluginsEl) refreshPluginsEl.addEventListener("click", loadPlugins);
+
+  const newSessionEl = document.getElementById("newSessionBtn");
+  if (newSessionEl) newSessionEl.addEventListener("click", startNewSession);
+
+  if (els.enableModelBtn) els.enableModelBtn.addEventListener("click", () => toggleModel(true));
+  if (els.disableModelBtn) els.disableModelBtn.addEventListener("click", () => toggleModel(false));
+  if (els.toggleLightModeBtn) els.toggleLightModeBtn.addEventListener("click", togglePerformanceMode);
+
+  const composerEl = document.getElementById("composer");
+  if (composerEl) composerEl.addEventListener("submit", sendMessage);
+
+  if (els.messageInput) {
+    els.messageInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.shiftKey) {
+        event.preventDefault();
+        composerEl.requestSubmit();
+      }
+    });
+  }
+
+  if (els.musicForm) {
+    els.musicForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      sendMusicCommand();
+    });
+  }
+
   document.querySelectorAll("[data-music-command]").forEach((button) => {
     button.addEventListener("click", () => sendMusicCommand(button.dataset.musicCommand || ""));
   });
-  els.musicVolumeSlider.addEventListener("input", () => {
-    els.musicVolumeValue.textContent = `${els.musicVolumeSlider.value}%`;
+
+  if (els.musicVolumeSlider) {
+    els.musicVolumeSlider.addEventListener("input", () => {
+      if (els.musicVolumeValue) els.musicVolumeValue.textContent = `${els.musicVolumeSlider.value}%`;
+    });
+    els.musicVolumeSlider.addEventListener("change", setMusicVolume);
+  }
+
+  if (els.musicProgress) {
+    els.musicProgress.addEventListener("input", () => {
+      if (els.musicElapsed) els.musicElapsed.textContent = formatMs(Number(els.musicProgress.value));
+    });
+    els.musicProgress.addEventListener("change", seekMusic);
+  }
+
+  if (els.musicSeekBtn) els.musicSeekBtn.addEventListener("click", seekMusic);
+  if (els.musicDownloadsClearBtn) els.musicDownloadsClearBtn.addEventListener("click", clearDownloads);
+  if (els.musicBrowserAudioPlayBtn) els.musicBrowserAudioPlayBtn.addEventListener("click", playBrowserAudioHere);
+
+  if (els.musicBrowserAudio) {
+    els.musicBrowserAudio.addEventListener("play", () => {
+      state.browserAudioWanted = true;
+    });
+    els.musicBrowserAudio.addEventListener("pause", () => {
+      if (els.musicBrowserAudio.ended) {
+        state.browserAudioWanted = false;
+      }
+    });
+  }
+
+  if (els.musicLibraryForm) {
+    els.musicLibraryForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      openMusicLibrary(els.musicLibraryPath.value.trim());
+    });
+  }
+
+  if (els.musicLibraryUpBtn) {
+    els.musicLibraryUpBtn.addEventListener("click", () => {
+      if (state.musicLibrary?.parent_path) {
+        openMusicLibrary(state.musicLibrary.parent_path);
+      }
+    });
+  }
+
+  if (els.knowledgeSearchForm) {
+    els.knowledgeSearchForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      loadKnowledgeEntries(els.knowledgeSearchInput.value.trim());
+    });
+  }
+
+  if (els.knowledgeRefreshBtn) {
+    els.knowledgeRefreshBtn.addEventListener("click", () => loadKnowledgeEntries(els.knowledgeSearchInput.value.trim()));
+  }
+
+  if (els.documentsUploadForm) {
+    els.documentsUploadForm.addEventListener("submit", uploadDocument);
+  }
+
+  if (els.documentsRefreshBtn) {
+    els.documentsRefreshBtn.addEventListener("click", loadDocuments);
+  }
+
+  if (els.trainingExampleForm) {
+    els.trainingExampleForm.addEventListener("submit", createTrainingExample);
+  }
+
+  if (els.trainingSearchForm) {
+    els.trainingSearchForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      loadTrainingExamples(els.trainingSearchInput.value.trim());
+    });
+  }
+
+  if (els.trainingRefreshBtn) {
+    els.trainingRefreshBtn.addEventListener("click", () => {
+      loadTrainingStatus();
+      loadTrainingExamples(els.trainingSearchInput.value.trim());
+    });
+  }
+
+  if (els.trainingTrainBtn) {
+    els.trainingTrainBtn.addEventListener("click", trainAuxiliaryRouter);
+  }
+
+  if (els.personalityForm) {
+    els.personalityForm.addEventListener("submit", savePersonality);
+  }
+
+  if (els.personalityRefreshBtn) {
+    els.personalityRefreshBtn.addEventListener("click", loadPersonality);
+  }
+
+  if (els.refreshErrorsBtn) els.refreshErrorsBtn.addEventListener("click", loadDiagnosticsErrors);
+  if (els.copyErrorsBtn) els.copyErrorsBtn.addEventListener("click", copyVisibleErrors);
+  if (els.clearOldErrorsBtn) els.clearOldErrorsBtn.addEventListener("click", () => clearDiagnosticsErrors(7));
+  if (els.clearErrorsBtn) els.clearErrorsBtn.addEventListener("click", () => clearDiagnosticsErrors(null));
+  if (els.refreshSystemMetricsBtn) els.refreshSystemMetricsBtn.addEventListener("click", loadSystemMetrics);
+
+  document.querySelectorAll(".gemini-card-starter").forEach((card) => {
+    card.addEventListener("click", () => {
+      const promptText = card.dataset.prompt || "";
+      if (promptText) {
+        els.messageInput.value = promptText;
+        els.messageInput.focus();
+        els.messageInput.style.height = "auto";
+        els.messageInput.style.height = `${Math.min(els.messageInput.scrollHeight, 180)}px`;
+      }
+    });
   });
-  els.musicVolumeSlider.addEventListener("change", setMusicVolume);
-  els.musicProgress.addEventListener("input", () => {
-    els.musicElapsed.textContent = formatMs(Number(els.musicProgress.value));
-  });
-  els.musicProgress.addEventListener("change", seekMusic);
-  els.musicSeekBtn.addEventListener("click", seekMusic);
-  els.musicDownloadsClearBtn.addEventListener("click", clearDownloads);
-  els.musicBrowserAudioPlayBtn.addEventListener("click", playBrowserAudioHere);
-  els.musicBrowserAudio.addEventListener("play", () => {
-    state.browserAudioWanted = true;
-  });
-  els.musicBrowserAudio.addEventListener("pause", () => {
-    if (els.musicBrowserAudio.ended) {
-      state.browserAudioWanted = false;
-    }
-  });
-  els.musicLibraryForm.addEventListener("submit", (event) => {
-    event.preventDefault();
-    openMusicLibrary(els.musicLibraryPath.value.trim());
-  });
-  els.musicLibraryUpBtn.addEventListener("click", () => {
-    if (state.musicLibrary?.parent_path) {
-      openMusicLibrary(state.musicLibrary.parent_path);
-    }
-  });
-  els.knowledgeSearchForm.addEventListener("submit", (event) => {
-    event.preventDefault();
-    loadKnowledgeEntries(els.knowledgeSearchInput.value.trim());
-  });
-  els.knowledgeRefreshBtn.addEventListener("click", () => loadKnowledgeEntries(els.knowledgeSearchInput.value.trim()));
-  els.documentsUploadForm.addEventListener("submit", uploadDocument);
-  els.documentsRefreshBtn.addEventListener("click", loadDocuments);
-  els.trainingExampleForm.addEventListener("submit", createTrainingExample);
-  els.trainingSearchForm.addEventListener("submit", (event) => {
-    event.preventDefault();
-    loadTrainingExamples(els.trainingSearchInput.value.trim());
-  });
-  els.trainingRefreshBtn.addEventListener("click", () => {
-    loadTrainingStatus();
-    loadTrainingExamples(els.trainingSearchInput.value.trim());
-  });
-  els.trainingTrainBtn.addEventListener("click", trainAuxiliaryRouter);
-  els.personalityForm.addEventListener("submit", savePersonality);
-  els.personalityRefreshBtn.addEventListener("click", loadPersonality);
-  els.refreshErrorsBtn.addEventListener("click", loadDiagnosticsErrors);
-  els.copyErrorsBtn.addEventListener("click", copyVisibleErrors);
-  els.clearOldErrorsBtn.addEventListener("click", () => clearDiagnosticsErrors(7));
-  els.clearErrorsBtn.addEventListener("click", () => clearDiagnosticsErrors(null));
-  els.refreshSystemMetricsBtn.addEventListener("click", loadSystemMetrics);
+
   window.addEventListener("beforeinstallprompt", (event) => {
     event.preventDefault();
     state.installPrompt = event;
-    els.installBtn.classList.remove("hidden");
-  });
-  els.installBtn.addEventListener("click", async () => {
-    if (!state.installPrompt) {
-      return;
+    if (els.installBtn) {
+      els.installBtn.classList.remove("hidden");
     }
-    state.installPrompt.prompt();
-    await state.installPrompt.userChoice;
-    state.installPrompt = null;
-    els.installBtn.classList.add("hidden");
   });
+
+  if (els.installBtn) {
+    els.installBtn.addEventListener("click", async () => {
+      if (!state.installPrompt) {
+        return;
+      }
+      state.installPrompt.prompt();
+      await state.installPrompt.userChoice;
+      state.installPrompt = null;
+      els.installBtn.classList.add("hidden");
+    });
+  }
 }
 
 async function bootstrap() {
   wireEvents();
+  setActiveTab(state.activeTab);
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("/sw.js").catch(() => {});
   }

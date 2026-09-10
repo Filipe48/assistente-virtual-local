@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from collections.abc import Awaitable, Callable
 from dataclasses import asdict
 from decimal import Decimal, InvalidOperation
 
@@ -210,6 +211,13 @@ class AssistantOrchestrator:
             "trained_router": dict(self._last_router_trace),
         }
 
+    async def _emit_progress(self, callback: Callable[[dict], Awaitable[None]] | None, event: dict) -> None:
+        if callback is not None:
+            try:
+                await callback(event)
+            except Exception:
+                pass
+
     async def answer(
         self,
         user_text: str,
@@ -217,10 +225,27 @@ class AssistantOrchestrator:
         recent_turns: list[dict[str, str]],
         *,
         force_refresh: bool = False,
+        progress_callback: Callable[[dict], Awaitable[None]] | None = None,
     ) -> ChatResult:
         normalized = normalize_text(user_text)
+        await self._emit_progress(
+            progress_callback,
+            {
+                "stage": "deciding",
+                "label": "Analisando a solicitação...",
+                "detail": "Identificando intenção e ferramentas necessárias",
+            },
+        )
         early_result = self._try_build_early_result(user_text, normalized, session_id)
         if early_result is not None:
+            await self._emit_progress(
+                progress_callback,
+                {
+                    "stage": "finalizing",
+                    "label": "Preparando resposta...",
+                    "detail": "Resposta direta estruturada",
+                },
+            )
             return early_result
 
         decision = await self._decide(user_text, recent_turns)
@@ -228,6 +253,14 @@ class AssistantOrchestrator:
         cache_key = self._answer_cache_key(normalized, decision.needed_plugins)
         exact_feedback_record = None if force_refresh else self._find_exact_feedback_reuse(user_text, normalized, decision)
         if exact_feedback_record is not None:
+            await self._emit_progress(
+                progress_callback,
+                {
+                    "stage": "feedback_reuse",
+                    "label": "Recuperando resposta aprovada...",
+                    "detail": "Utilizando correção prévia de feedback",
+                },
+            )
             if self.feedback_store is not None:
                 self.feedback_store.mark_used([exact_feedback_record.id])
             feedback_answer = self._build_exact_feedback_answer(exact_feedback_record)
@@ -266,6 +299,14 @@ class AssistantOrchestrator:
                 and self._stable_record_matches_decision(stable_record, decision)
                 and not self._is_low_quality_stable_record(stable_record, decision)
             ):
+                await self._emit_progress(
+                    progress_callback,
+                    {
+                        "stage": "stable_memory",
+                        "label": "Consultando memória estável...",
+                        "detail": "Resposta estável encontrada na base local",
+                    },
+                )
                 stable_record = stable_store.get_by_normalized_query(normalized, touch=True) or stable_record
                 stable_trace = {
                     "decision": stable_record.decision,
@@ -289,6 +330,14 @@ class AssistantOrchestrator:
         if not force_refresh and not has_corrective_feedback and decision.action != "gather_evidence" and not self._is_temporal(normalized):
             cached_answer = self.answer_cache.get(cache_key)
             if cached_answer is not None and not self._looks_like_low_quality_answer(cached_answer.answer):
+                await self._emit_progress(
+                    progress_callback,
+                    {
+                        "stage": "memory_cache",
+                        "label": "Recuperando do cache...",
+                        "detail": "Resposta recente em memória",
+                    },
+                )
                 return ChatResult(
                     session_id=session_id,
                     answer=cached_answer.answer,
@@ -314,7 +363,14 @@ class AssistantOrchestrator:
             return ChatResult(session_id=session_id, answer=answer, decision=decision, errors=errors, trace=trace, provider_status=self.provider.status())
 
         if decision.action == "gather_evidence":
-            evidence = await self._collect_evidence(decision, user_text, session_id, trace, force_refresh=force_refresh)
+            evidence = await self._collect_evidence(
+                decision,
+                user_text,
+                session_id,
+                trace,
+                force_refresh=force_refresh,
+                progress_callback=progress_callback,
+            )
             errors.extend(evidence.partial_failures)
             if not evidence.results and decision.needed_plugins:
                 answer = self._no_evidence_message(decision, evidence.partial_failures)
@@ -332,11 +388,34 @@ class AssistantOrchestrator:
         if direct_answer:
             answer = direct_answer
             trace["answer_source"] = "plugin_direct"
+            await self._emit_progress(
+                progress_callback,
+                {
+                    "stage": "finalizing",
+                    "label": "Preparando a resposta final...",
+                    "detail": "Resposta direta das ferramentas",
+                },
+            )
         else:
-            answer = await self._generate_final_answer(user_text, recent_turns, evidence, decision, trace)
+            answer = await self._generate_final_answer(
+                user_text,
+                recent_turns,
+                evidence,
+                decision,
+                trace,
+                progress_callback=progress_callback,
+            )
             trace.setdefault("answer_source", "model")
         answer, postprocessed = self._postprocess_answer(answer)
         trace["postprocessed"] = postprocessed
+        await self._emit_progress(
+            progress_callback,
+            {
+                "stage": "finalizing",
+                "label": "Concluindo resposta...",
+                "detail": "Pronto para exibição",
+            },
+        )
         result = ChatResult(
             session_id=session_id,
             answer=answer,
@@ -478,6 +557,22 @@ class AssistantOrchestrator:
                 tasks.extend(plugin.plan(user_text, context))
         return tasks
 
+    def _describe_plugin_step(self, plugin_id: str, task: PluginTask) -> tuple[str, str]:
+        plugin_labels = {
+            "web_search": ("Pesquisando informações na web...", "Buscando dados atualizados na internet"),
+            "document_library": ("Consultando biblioteca de documentos...", "Pesquisando trechos nos PDFs"),
+            "workspace_files": ("Analisando arquivos do projeto...", "Lendo estrutura e arquivos do workspace"),
+            "notes": ("Consultando anotações locais...", "Lendo bloco de notas"),
+            "music_media": ("Executando comando de áudio...", "Interagindo com o player de música"),
+            "database": ("Consultando banco de dados...", "Buscando registros locais"),
+            "youtube": ("Consultando vídeos...", "Buscando no YouTube"),
+        }
+        label, default_detail = plugin_labels.get(plugin_id, (f"Executando ferramenta {plugin_id}...", "Processando tarefa"))
+        params = getattr(task, "params", {}) or {}
+        query = getattr(task, "query", "") or ""
+        detail = str(params.get("query") or params.get("path") or query or default_detail)
+        return label, detail
+
     async def _collect_evidence(
         self,
         decision: OrchestratorDecision,
@@ -486,6 +581,7 @@ class AssistantOrchestrator:
         trace: dict[str, object],
         *,
         force_refresh: bool = False,
+        progress_callback: Callable[[dict], Awaitable[None]] | None = None,
     ) -> EvidenceBundle:
         normalized = normalize_text(user_text)
         evidence_cache_key = f"evidence:{normalized}:{','.join(sorted(decision.needed_plugins))}"
@@ -493,6 +589,14 @@ class AssistantOrchestrator:
             cached_bundle = self.evidence_cache.get(evidence_cache_key)
             if cached_bundle is not None:
                 trace["cache_hit"] = True
+                await self._emit_progress(
+                    progress_callback,
+                    {
+                        "stage": "tool_cache",
+                        "label": "Recuperando evidências em cache...",
+                        "detail": "Resultados de ferramentas reutilizados",
+                    },
+                )
                 return cached_bundle
 
         context = PluginContext(session_id=session_id, user_text=user_text, settings=self.settings)
@@ -512,20 +616,62 @@ class AssistantOrchestrator:
             if plugin is None or not self.plugin_registry.is_enabled(task.plugin_id):
                 partial_failures.append(f"{task.plugin_id}:disabled")
                 return
+            label, detail = self._describe_plugin_step(task.plugin_id, task)
+            await self._emit_progress(
+                progress_callback,
+                {
+                    "stage": "tool_start",
+                    "plugin": task.plugin_id,
+                    "label": label,
+                    "detail": detail,
+                },
+            )
             if not force_refresh:
                 cached = self.query_cache.get(task.cache_key())
                 if cached is not None:
                     cached.cached = True
                     plugin_results.append(cached)
+                    await self._emit_progress(
+                        progress_callback,
+                        {
+                            "stage": "tool_done",
+                            "plugin": task.plugin_id,
+                            "label": f"Resultados de {task.plugin_id} obtidos (cache)",
+                            "detail": cached.summary or "Resultados prontos",
+                        },
+                    )
                     return
             try:
                 async with semaphore:
                     result = await asyncio.wait_for(plugin.execute(task, context), timeout=self.settings.plugin_timeout_s)
             except Exception as exc:
                 partial_failures.append(f"{task.plugin_id}:{exc}")
+                await self._emit_progress(
+                    progress_callback,
+                    {
+                        "stage": "tool_error",
+                        "plugin": task.plugin_id,
+                        "label": f"Falha na ferramenta {task.plugin_id}",
+                        "detail": str(exc),
+                    },
+                )
                 return
             self.query_cache.set(task.cache_key(), result, ttl_seconds=task.cache_ttl_s)
             plugin_results.append(result)
+            summary_info = (
+                f"{len(result.sources)} fonte(s) encontrada(s)"
+                if result.sources
+                else (result.summary or "Resultados obtidos com sucesso")
+            )
+            await self._emit_progress(
+                progress_callback,
+                {
+                    "stage": "tool_done",
+                    "plugin": task.plugin_id,
+                    "label": f"Resultados de {task.plugin_id} processados",
+                    "detail": summary_info,
+                },
+            )
 
         try:
             async with asyncio.timeout(self.settings.global_evidence_timeout_s):
@@ -555,9 +701,20 @@ class AssistantOrchestrator:
         evidence: EvidenceBundle,
         decision: OrchestratorDecision,
         trace: dict[str, object],
+        *,
+        progress_callback: Callable[[dict], Awaitable[None]] | None = None,
     ) -> str:
         if not decision.final_generation_required:
             return "Pedido recebido."
+        model_name = self.provider.status().get("model_name") or "neural"
+        await self._emit_progress(
+            progress_callback,
+            {
+                "stage": "generating",
+                "label": "Gerando resposta com a IA local...",
+                "detail": f"Processando inferência do modelo {model_name}",
+            },
+        )
         uses_documents = "document_library" in decision.needed_plugins
         system_prompt = (
             "Voce e um orquestrador local de IA. Responda em portugues do Brasil, com alta qualidade, clareza e objetividade. "

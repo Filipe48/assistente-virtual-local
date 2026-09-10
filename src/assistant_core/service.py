@@ -195,6 +195,49 @@ class AssistantApplication:
                 self.error_log.log("chat", str(exc), context={"session_id": session_id or "", "user_text": user_text})
                 raise
 
+    async def chat_stream(self, session_id: str | None, user_text: str):
+        queue: asyncio.Queue[dict] = asyncio.Queue()
+
+        async def on_progress(event: dict) -> None:
+            await queue.put({"type": "step", "data": event})
+
+        async def worker():
+            async with self._chat_lock:
+                try:
+                    record = self.session_store.ensure(session_id)
+                    recent_turns = [{"role": turn.role, "content": turn.text} for turn in record.turns]
+                    result = await self.orchestrator.answer(
+                        user_text,
+                        record.id,
+                        recent_turns,
+                        progress_callback=on_progress,
+                    )
+                    saved_record = self.session_store.append_turns(
+                        record.id,
+                        user_text=user_text,
+                        assistant_text=result.answer,
+                        sources=result.sources,
+                    )
+                    if saved_record.turns:
+                        result.assistant_turn_id = saved_record.turns[-1].id
+                    await queue.put({"type": "result", "data": result.to_dict()})
+                except Exception as exc:
+                    self.error_log.log("chat_stream", str(exc), context={"session_id": session_id or "", "user_text": user_text})
+                    await queue.put({"type": "error", "data": {"message": str(exc)}})
+                finally:
+                    await queue.put({"type": "done"})
+
+        task = asyncio.create_task(worker())
+        try:
+            while True:
+                item = await queue.get()
+                if item["type"] == "done":
+                    break
+                yield item
+        finally:
+            if not task.done():
+                task.cancel()
+
     async def explain_orchestration(self, session_id: str | None, user_text: str) -> dict:
         record = self.session_store.ensure(session_id)
         recent_turns = [{"role": turn.role, "content": turn.text} for turn in record.turns]
