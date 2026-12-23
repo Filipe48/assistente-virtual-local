@@ -74,7 +74,7 @@ Com a `.venv` instalada:
 
 ```bat
 set PYTHONPATH=src
-..venv\Scripts\python.exe -m unittest discover -s tests
+\.venv\Scripts\python.exe -m unittest discover -s tests
 ```
 
 Alguns testes usam providers, plugins e servicos simulados; eles nao substituem verificacoes com o modelo real ou com servicos externos.
