@@ -17,6 +17,17 @@ function saveActiveTabPreference(tabId) {
   }
 }
 
+const GENERATION_STATES = {
+  IDLE: "IDLE",
+  PROCESSING: "PROCESSING",
+  SEARCHING: "SEARCHING",
+  GENERATING: "GENERATING",
+  VALIDATING: "VALIDATING",
+  COMPLETED: "COMPLETED",
+  ERROR: "ERROR",
+  CANCELLED: "CANCELLED",
+};
+
 const state = {
   sessionId: "",
   sessions: [],
@@ -25,6 +36,9 @@ const state = {
   activeTab: readActiveTabPreference(),
   chatQueue: [],
   chatQueueRunning: false,
+  generationState: GENERATION_STATES.IDLE,
+  activeAbortController: null,
+  currentThinkingHandle: null,
   music: {},
   musicQueueDragging: false,
   musicProgressTimer: null,
@@ -391,20 +405,89 @@ function clearFeed() {
   updateHeroWelcomeVisibility();
 }
 
+function shouldAutoScroll() {
+  if (!els.chatFeed) return true;
+  const threshold = 140;
+  return (els.chatFeed.scrollHeight - els.chatFeed.scrollTop - els.chatFeed.clientHeight) <= threshold;
+}
+
+function smoothScrollToBottom(force = false) {
+  if (!els.chatFeed) return;
+  if (force || shouldAutoScroll()) {
+    els.chatFeed.scrollTop = els.chatFeed.scrollHeight;
+  }
+}
+
+function stripThinkTags(text = "") {
+  return String(text || "")
+    .replace(/<think>[\s\S]*?<\/think>/gi, "")
+    .replace(/<think>[\s\S]*/gi, "")
+    .trim();
+}
+
+function setGenerationState(newState, label = "") {
+  state.generationState = newState;
+  const isGenerating = [
+    GENERATION_STATES.PROCESSING,
+    GENERATION_STATES.SEARCHING,
+    GENERATION_STATES.GENERATING,
+    GENERATION_STATES.VALIDATING,
+  ].includes(newState);
+
+  if (els.sendBtn) {
+    if (isGenerating) {
+      els.sendBtn.classList.add("composer-stop-btn");
+      els.sendBtn.innerHTML = '<span class="stop-icon">⏹</span>';
+      els.sendBtn.title = "Parar geração (Esc)";
+      els.sendBtn.setAttribute("aria-label", "Parar geração");
+    } else {
+      els.sendBtn.classList.remove("composer-stop-btn");
+      els.sendBtn.innerHTML = '<span class="send-icon">➤</span>';
+      els.sendBtn.title = "Enviar (Enter)";
+      els.sendBtn.setAttribute("aria-label", "Enviar mensagem");
+    }
+  }
+
+  if (els.sendState) {
+    const pending = state.chatQueue.length;
+    const suffix = pending > 0 ? ` (${pending} na fila)` : "";
+    if (label) {
+      els.sendState.textContent = `${label}${suffix}`;
+    } else if (newState === GENERATION_STATES.PROCESSING) {
+      els.sendState.textContent = `Processando...${suffix}`;
+    } else if (newState === GENERATION_STATES.SEARCHING) {
+      els.sendState.textContent = `Buscando informações...${suffix}`;
+    } else if (newState === GENERATION_STATES.GENERATING) {
+      els.sendState.textContent = `Gerando resposta...${suffix}`;
+    } else if (newState === GENERATION_STATES.VALIDATING) {
+      els.sendState.textContent = `Validando resposta...${suffix}`;
+    } else if (newState === GENERATION_STATES.CANCELLED) {
+      els.sendState.textContent = "Interrompido";
+    } else if (newState === GENERATION_STATES.ERROR) {
+      els.sendState.textContent = "Erro";
+    } else {
+      els.sendState.textContent = "Pronto";
+    }
+  }
+}
+
+function cancelCurrentGeneration() {
+  if (state.activeAbortController) {
+    state.activeAbortController.abort();
+    state.activeAbortController = null;
+  }
+  if (state.currentThinkingHandle && typeof state.currentThinkingHandle.cancel === "function") {
+    state.currentThinkingHandle.cancel();
+    state.currentThinkingHandle = null;
+  }
+  setGenerationState(GENERATION_STATES.CANCELLED, "Resposta interrompida");
+  state.chatQueueRunning = false;
+  state.chatQueue = [];
+  toast("Geração interrompida pelo usuário.");
+}
+
 function updateChatQueueState(message = "") {
-  const pending = state.chatQueue.length;
-  if (!els.sendState) {
-    return;
-  }
-  if (message) {
-    els.sendState.textContent = pending > 0 ? `${message} (${pending} na fila)` : message;
-    return;
-  }
-  if (state.chatQueueRunning) {
-    els.sendState.textContent = pending > 0 ? `Respondendo... (${pending} na fila)` : "Respondendo...";
-    return;
-  }
-  els.sendState.textContent = "Pronto";
+  setGenerationState(state.generationState, message);
 }
 
 function formatMs(valueMs) {
@@ -2336,12 +2419,23 @@ async function sendMessage(event) {
   if (event) {
     event.preventDefault();
   }
+  const isGenerating = [
+    GENERATION_STATES.PROCESSING,
+    GENERATION_STATES.SEARCHING,
+    GENERATION_STATES.GENERATING,
+    GENERATION_STATES.VALIDATING,
+  ].includes(state.generationState);
+
+  if (isGenerating) {
+    cancelCurrentGeneration();
+    return;
+  }
+
   const message = els.messageInput.value.trim();
   if (!message) {
     return;
   }
   state.chatQueue.push({ message });
-  updateChatQueueState(state.chatQueueRunning ? "Pergunta adicionada à fila." : "Pergunta recebida.");
   renderMessage("user", message);
   els.messageInput.value = "";
   els.messageInput.style.height = "auto";
@@ -2429,6 +2523,10 @@ function createThinkingMessageElement() {
   thinkingCard.append(pill, popover);
   textContainer.appendChild(thinkingCard);
 
+  const streamingBox = document.createElement("div");
+  streamingBox.className = "ai-streaming-body hidden";
+  textContainer.appendChild(streamingBox);
+
   let isHovered = false;
   let isPinned = false;
 
@@ -2459,13 +2557,26 @@ function createThinkingMessageElement() {
 
   els.chatFeed.appendChild(node);
   updateHeroWelcomeVisibility();
-  els.chatFeed.scrollTop = els.chatFeed.scrollHeight;
+  smoothScrollToBottom(true);
 
   const recordedSteps = [];
+  let accumulatedTokens = "";
 
   function addStep(step) {
     recordedSteps.push(step);
-    statusLabel.textContent = step.label || "Processando...";
+    const stage = String(step.stage || "").toLowerCase();
+    const label = step.label || "Processando...";
+    statusLabel.textContent = label;
+
+    if (stage === "generating") {
+      setGenerationState(GENERATION_STATES.GENERATING, label);
+    } else if (stage === "validating") {
+      setGenerationState(GENERATION_STATES.VALIDATING, label);
+    } else if (stage.includes("evidence") || stage.includes("search") || stage.includes("doc") || stage.includes("web") || stage.includes("plugin")) {
+      setGenerationState(GENERATION_STATES.SEARCHING, label);
+    } else {
+      setGenerationState(GENERATION_STATES.PROCESSING, label);
+    }
 
     const countEl = popoverHeader.querySelector(".ai-popover-count");
     if (countEl) {
@@ -2489,23 +2600,40 @@ function createThinkingMessageElement() {
     const body = document.createElement("div");
     body.className = "ai-step-body";
 
-    const label = document.createElement("span");
-    label.className = "ai-step-label";
-    label.textContent = step.label || "Etapa";
+    const labelEl = document.createElement("span");
+    labelEl.className = "ai-step-label";
+    labelEl.textContent = label;
 
-    const detail = document.createElement("span");
-    detail.className = "ai-step-detail";
-    detail.textContent = step.detail || "";
+    const detailEl = document.createElement("span");
+    detailEl.className = "ai-step-detail";
+    detailEl.textContent = step.detail || "";
 
-    body.append(label, detail);
+    body.append(labelEl, detailEl);
     item.append(icon, body);
     timeline.appendChild(item);
 
     timeline.scrollTop = timeline.scrollHeight;
-    els.chatFeed.scrollTop = els.chatFeed.scrollHeight;
+    smoothScrollToBottom();
+  }
+
+  function onToken(tokenText) {
+    if (!tokenText) {
+      return;
+    }
+    accumulatedTokens += tokenText;
+    setGenerationState(GENERATION_STATES.GENERATING, "Gerando resposta...");
+    statusLabel.textContent = "Gerando resposta...";
+
+    const cleanText = stripThinkTags(accumulatedTokens);
+    streamingBox.classList.remove("hidden");
+    streamingBox.classList.add("active-cursor");
+    streamingBox.textContent = cleanText;
+
+    smoothScrollToBottom();
   }
 
   function finish(finalResult) {
+    setGenerationState(GENERATION_STATES.COMPLETED);
     node.classList.remove("thinking-active");
     textContainer.innerHTML = "";
 
@@ -2566,7 +2694,9 @@ function createThinkingMessageElement() {
       textContainer.appendChild(badgeWrap);
     }
 
-    textContainer.appendChild(renderMarkdown(finalResult.answer || ""));
+    const rawAnswer = finalResult.answer || "";
+    const cleanAnswer = stripThinkTags(rawAnswer) || "Não foi possível gerar uma resposta desta vez. Tente novamente.";
+    textContainer.appendChild(renderMarkdown(cleanAnswer));
 
     const meta = node.querySelector(".bubble-meta");
     const metaLabel = describeCacheOrigin(finalResult.cache_origin || "");
@@ -2594,28 +2724,61 @@ function createThinkingMessageElement() {
       node.querySelector(".bubble-body-col").appendChild(buildFeedbackControls(finalResult.assistant_turn_id, {}));
     }
 
-    els.chatFeed.scrollTop = els.chatFeed.scrollHeight;
+    smoothScrollToBottom(true);
   }
 
   function fail(errorMessage) {
+    setGenerationState(GENERATION_STATES.ERROR);
     node.classList.remove("thinking-active");
     textContainer.innerHTML = "";
+
+    const cleanTokens = stripThinkTags(accumulatedTokens);
+    if (cleanTokens) {
+      const partialP = document.createElement("div");
+      partialP.className = "ai-streaming-body";
+      partialP.textContent = cleanTokens;
+      textContainer.appendChild(partialP);
+    }
+
     const errorP = document.createElement("p");
     errorP.className = "diagnostics-message";
-    errorP.textContent = `Não consegui responder esta pergunta: ${errorMessage}`;
+    errorP.textContent = `Não foi possível concluir a resposta: ${errorMessage || "Erro durante o processamento."}`;
     textContainer.appendChild(errorP);
-    els.chatFeed.scrollTop = els.chatFeed.scrollHeight;
+
+    smoothScrollToBottom(true);
   }
 
-  return { addStep, finish, fail };
+  function cancel() {
+    setGenerationState(GENERATION_STATES.CANCELLED);
+    node.classList.remove("thinking-active");
+    textContainer.innerHTML = "";
+
+    const cleanTokens = stripThinkTags(accumulatedTokens);
+    if (cleanTokens) {
+      const partialP = document.createElement("div");
+      partialP.className = "ai-streaming-body";
+      partialP.textContent = cleanTokens;
+      textContainer.appendChild(partialP);
+    }
+
+    const cancelNotice = document.createElement("div");
+    cancelNotice.className = "ai-interrupted-notice";
+    cancelNotice.textContent = "⏹ Resposta interrompida pelo usuário.";
+    textContainer.appendChild(cancelNotice);
+
+    smoothScrollToBottom(true);
+  }
+
+  return { addStep, onToken, finish, fail, cancel };
 }
 
-async function executeChatStream(userMessage, onStep) {
+async function executeChatStream(userMessage, onStep, onToken, signal) {
   try {
     const response = await fetch("/chat/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ session_id: state.sessionId || null, message: userMessage }),
+      signal,
     });
 
     if (!response.ok || !response.body) {
@@ -2628,6 +2791,9 @@ async function executeChatStream(userMessage, onStep) {
     let finalResult = null;
 
     while (true) {
+      if (signal && signal.aborted) {
+        throw new DOMException("Aborted", "AbortError");
+      }
       const { done, value } = await reader.read();
       if (done) {
         break;
@@ -2655,14 +2821,22 @@ async function executeChatStream(userMessage, onStep) {
           try {
             const data = JSON.parse(dataStr);
             if (eventType === "step") {
-              onStep(data);
+              if (onStep) {
+                onStep(data);
+              }
+            } else if (eventType === "token") {
+              if (onToken && data.text) {
+                onToken(data.text);
+              }
             } else if (eventType === "result") {
               finalResult = data;
             } else if (eventType === "error") {
               throw new Error(data.message || "Erro durante o processamento.");
             }
-          } catch {
-            // parse fallback
+          } catch (jsonErr) {
+            if (eventType === "error") {
+              throw jsonErr;
+            }
           }
         }
       }
@@ -2673,10 +2847,16 @@ async function executeChatStream(userMessage, onStep) {
     }
     throw new Error("Stream encerrado sem resposta.");
   } catch (streamError) {
-    onStep({ stage: "fallback", label: "Consultando assistente...", detail: "Executando requisição direta" });
+    if (streamError.name === "AbortError") {
+      throw streamError;
+    }
+    if (onStep) {
+      onStep({ stage: "fallback", label: "Consultando assistente...", detail: "Executando requisição direta" });
+    }
     const fallbackPayload = await api("/chat/message", {
       method: "POST",
       body: JSON.stringify({ session_id: state.sessionId || null, message: userMessage }),
+      signal,
     });
     return fallbackPayload;
   }
@@ -2687,13 +2867,15 @@ async function processChatQueue() {
     return;
   }
   state.chatQueueRunning = true;
-  els.sendBtn.disabled = false;
   try {
     while (state.chatQueue.length) {
       const item = state.chatQueue.shift();
-      updateChatQueueState("Orquestrando resposta...");
+      const abortController = new AbortController();
+      state.activeAbortController = abortController;
 
+      setGenerationState(GENERATION_STATES.PROCESSING, "Iniciando processamento...");
       const thinking = createThinkingMessageElement();
+      state.currentThinkingHandle = thinking;
       thinking.addStep({
         stage: "start",
         label: "Analisando a solicitação...",
@@ -2701,31 +2883,45 @@ async function processChatQueue() {
       });
 
       try {
-        const payload = await executeChatStream(item.message, (step) => {
-          thinking.addStep(step);
-          updateChatQueueState(step.label || "Orquestrando resposta...");
-        });
+        const payload = await executeChatStream(
+          item.message,
+          (step) => {
+            thinking.addStep(step);
+          },
+          (token) => {
+            thinking.onToken(token);
+          },
+          abortController.signal,
+        );
 
         state.sessionId = payload.session_id;
         thinking.finish(payload);
 
         if (payload.cache_origin === "stable_store") {
-          updateChatQueueState("Resposta da memória estável.");
+          setGenerationState(GENERATION_STATES.IDLE, "Resposta da memória estável.");
         } else if (payload.cache_origin === "memory_cache") {
-          updateChatQueueState("Resposta do cache de memória.");
+          setGenerationState(GENERATION_STATES.IDLE, "Resposta do cache de memória.");
         } else {
-          updateChatQueueState("Resposta concluída ao vivo.");
+          setGenerationState(GENERATION_STATES.IDLE, "Resposta concluída ao vivo.");
         }
         await refreshChatAfterResponse();
       } catch (error) {
-        thinking.fail(error.message);
-        updateChatQueueState("Falha ao responder pergunta.");
-        toast(error.message);
+        if (error.name === "AbortError") {
+          thinking.cancel();
+          setGenerationState(GENERATION_STATES.CANCELLED, "Interrompido");
+        } else {
+          thinking.fail(error.message);
+          setGenerationState(GENERATION_STATES.ERROR, "Falha ao responder.");
+          toast(error.message);
+        }
+      } finally {
+        state.activeAbortController = null;
+        state.currentThinkingHandle = null;
       }
     }
   } finally {
     state.chatQueueRunning = false;
-    updateChatQueueState();
+    setGenerationState(GENERATION_STATES.IDLE);
   }
 }
 
@@ -3005,9 +3201,20 @@ function wireEvents() {
     });
   }
 
-  // Keyboard shortcut Ctrl+N for new chat
+  // Keyboard shortcuts: Esc to stop generation, Ctrl+N for new chat
   window.addEventListener("keydown", (event) => {
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "n") {
+    if (event.key === "Escape") {
+      const isGenerating = [
+        GENERATION_STATES.PROCESSING,
+        GENERATION_STATES.SEARCHING,
+        GENERATION_STATES.GENERATING,
+        GENERATION_STATES.VALIDATING,
+      ].includes(state.generationState);
+      if (isGenerating) {
+        event.preventDefault();
+        cancelCurrentGeneration();
+      }
+    } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "n") {
       event.preventDefault();
       startNewSession();
     }

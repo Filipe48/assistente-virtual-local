@@ -11,6 +11,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
+from assistant_core.embeddings import (
+    LocalEmbeddingModel,
+    cosine_similarity,
+    deserialize_embedding,
+    serialize_embedding,
+)
 from assistant_core.utils import keyword_terms, normalize_text
 
 
@@ -35,6 +41,13 @@ DOCUMENT_QUERY_NOISE_TERMS = {
     "desse",
     "deste",
     "sobre",
+    "como",
+    "onde",
+    "quem",
+    "quando",
+    "porque",
+    "por que",
+    "para",
 }
 
 
@@ -244,6 +257,11 @@ class DocumentChunkMatch:
     chunk_index: int
     text: str
     score: float
+    bm25_score: float | None = None
+    semantic_score: float | None = None
+    fusion_score: float | None = None
+    rerank_score: float | None = None
+    search_mode: str = "hybrid"
 
     def to_source(self) -> dict[str, Any]:
         snippet = self.text.strip().replace("\n", " ")
@@ -256,6 +274,8 @@ class DocumentChunkMatch:
             "page": self.page_number,
             "snippet": snippet,
             "storage_path": self.storage_path,
+            "score": round(self.score, 4),
+            "search_mode": self.search_mode,
         }
 
 
@@ -268,12 +288,24 @@ class DocumentLibraryStore:
         max_file_size_mb: int = 20,
         chunk_size_chars: int = 900,
         chunk_overlap_chars: int = 160,
+        embedding_model: LocalEmbeddingModel | None = None,
+        hybrid_enabled: bool = True,
+        semantic_threshold: float = 0.30,
+        rrf_k: int = 60,
+        bm25_weight: float = 0.5,
+        dense_weight: float = 0.5,
     ) -> None:
         self.db_path = db_path
         self.files_dir = files_dir
         self.max_file_size_mb = max(1, int(max_file_size_mb))
         self.chunk_size_chars = max(200, int(chunk_size_chars))
         self.chunk_overlap_chars = max(0, int(chunk_overlap_chars))
+        self.embedding_model = embedding_model
+        self.hybrid_enabled = hybrid_enabled
+        self.semantic_threshold = max(0.0, float(semantic_threshold))
+        self.rrf_k = max(1, int(rrf_k))
+        self.bm25_weight = max(0.0, float(bm25_weight))
+        self.dense_weight = max(0.0, float(dense_weight))
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.files_dir.mkdir(parents=True, exist_ok=True)
         self._ensure_schema()
@@ -332,8 +364,23 @@ class DocumentLibraryStore:
                 USING fts5(text, content='document_chunks', content_rowid='rowid')
                 """
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS document_chunk_embeddings (
+                    chunk_id TEXT PRIMARY KEY,
+                    document_id TEXT NOT NULL,
+                    content_hash TEXT NOT NULL,
+                    embedding_model TEXT NOT NULL,
+                    embedding BLOB NOT NULL,
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY(document_id) REFERENCES documents(id) ON DELETE CASCADE
+                )
+                """
+            )
             conn.execute("CREATE INDEX IF NOT EXISTS idx_documents_updated_at ON documents(updated_at DESC)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_document_chunks_document_id ON document_chunks(document_id)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_chunk_embeddings_document_id ON document_chunk_embeddings(document_id)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_chunk_embeddings_hash ON document_chunk_embeddings(content_hash, embedding_model)")
 
     def _row_to_document(self, row: sqlite3.Row) -> DocumentRecord:
         return DocumentRecord(
@@ -446,7 +493,7 @@ class DocumentLibraryStore:
 
         pages = extract_pdf_text_pages(storage_path)
         now = _now_iso()
-        chunks: list[tuple[str, int, int, str]] = []
+        chunks: list[tuple[str, int, int, str, str]] = []
         for page_number, page_text in enumerate(pages, start=1):
             page_chunks = _build_chunks(
                 page_text,
@@ -456,7 +503,38 @@ class DocumentLibraryStore:
             if not page_chunks and page_text.strip():
                 page_chunks = [page_text.strip()]
             for chunk_index, chunk_text in enumerate(page_chunks, start=1):
-                chunks.append((uuid.uuid4().hex[:16], page_number, chunk_index, chunk_text))
+                chunk_id = uuid.uuid4().hex[:16]
+                content_hash = hashlib.sha256(chunk_text.encode("utf-8")).hexdigest()
+                chunks.append((chunk_id, page_number, chunk_index, chunk_text, content_hash))
+
+        # Check existing cached embeddings by content_hash
+        model_name = self.embedding_model.model_name if self.embedding_model else "none"
+        cached_embeddings: dict[str, bytes] = {}
+        if self.embedding_model and chunks:
+            with self._connection() as conn:
+                hashes = list({c[4] for c in chunks})
+                placeholders = ",".join("?" for _ in hashes)
+                if placeholders:
+                    rows = conn.execute(
+                        f"SELECT content_hash, embedding FROM document_chunk_embeddings WHERE embedding_model = ? AND content_hash IN ({placeholders})",
+                        [model_name, *hashes],
+                    ).fetchall()
+                    for r in rows:
+                        cached_embeddings[str(r["content_hash"])] = bytes(r["embedding"])
+
+        # Prepare embeddings for chunks
+        chunk_embeddings: list[tuple[str, str, str, str, bytes, str]] = []
+        if self.embedding_model:
+            for chunk_id, page_number, chunk_index, chunk_text, content_hash in chunks:
+                if content_hash in cached_embeddings:
+                    emb_blob = cached_embeddings[content_hash]
+                else:
+                    vec = self.embedding_model.embed_text(chunk_text)
+                    emb_blob = serialize_embedding(vec)
+                    cached_embeddings[content_hash] = emb_blob
+                chunk_embeddings.append(
+                    (chunk_id, document_id, content_hash, model_name, emb_blob, now)
+                )
 
         with self._connection() as conn:
             conn.execute("UPDATE documents SET status = ?, updated_at = ?, last_error = ? WHERE id = ?", ("processando", now, "", document_id))
@@ -466,8 +544,9 @@ class DocumentLibraryStore:
                     "INSERT INTO document_chunks_fts(document_chunks_fts, rowid, text) VALUES('delete', ?, ?)",
                     (int(row["rowid"]), str(row["text"])),
                 )
+            conn.execute("DELETE FROM document_chunk_embeddings WHERE document_id = ?", (document_id,))
             conn.execute("DELETE FROM document_chunks WHERE document_id = ?", (document_id,))
-            for chunk_id, page_number, chunk_index, chunk_text in chunks:
+            for chunk_id, page_number, chunk_index, chunk_text, _ in chunks:
                 cursor = conn.execute(
                     """
                     INSERT INTO document_chunks (id, document_id, page_number, chunk_index, text)
@@ -482,6 +561,16 @@ class DocumentLibraryStore:
                     "INSERT INTO document_chunks_fts(rowid, text) VALUES (?, ?)",
                     (int(rowid), chunk_text),
                 )
+
+            if chunk_embeddings:
+                conn.executemany(
+                    """
+                    INSERT INTO document_chunk_embeddings (chunk_id, document_id, content_hash, embedding_model, embedding, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    chunk_embeddings,
+                )
+
             conn.execute(
                 """
                 UPDATE documents
@@ -519,6 +608,7 @@ class DocumentLibraryStore:
                     "INSERT INTO document_chunks_fts(document_chunks_fts, rowid, text) VALUES('delete', ?, ?)",
                     (int(row["rowid"]), str(row["text"])),
                 )
+            conn.execute("DELETE FROM document_chunk_embeddings WHERE document_id = ?", (document_id,))
             conn.execute("DELETE FROM document_chunks WHERE document_id = ?", (document_id,))
             cursor = conn.execute("DELETE FROM documents WHERE id = ?", (document_id,))
             deleted = cursor.rowcount > 0
@@ -574,12 +664,13 @@ class DocumentLibraryStore:
                     page_number=int(row["page_number"] or 0),
                     chunk_index=int(row["chunk_index"] or 0),
                     text=str(row["text"] or ""),
-                    score=0.0,
+                    score=1.0,
+                    search_mode="overview",
                 )
                 for row in rows
             ]
 
-    def search_chunks(self, query: str, *, document_id: str | None = None, limit: int = 5) -> list[DocumentChunkMatch]:
+    def search_chunks_bm25(self, query: str, *, document_id: str | None = None, limit: int = 20) -> list[DocumentChunkMatch]:
         terms = _document_search_terms(query, limit=8)
         if not terms:
             return []
@@ -596,7 +687,7 @@ class DocumentLibraryStore:
                 d.title,
                 d.original_filename,
                 d.storage_path,
-                bm25(document_chunks_fts) AS score
+                bm25(document_chunks_fts) AS raw_bm25
             FROM document_chunks_fts
             JOIN document_chunks dc ON dc.rowid = document_chunks_fts.rowid
             JOIN documents d ON d.id = dc.document_id
@@ -606,7 +697,7 @@ class DocumentLibraryStore:
         if document_id:
             sql += " AND dc.document_id = ?"
             params.append(document_id)
-        sql += " ORDER BY score LIMIT ?"
+        sql += " ORDER BY raw_bm25 LIMIT ?"
         params.append(int(limit))
 
         with self._connection() as conn:
@@ -620,7 +711,188 @@ class DocumentLibraryStore:
                     page_number=int(row["page_number"] or 0),
                     chunk_index=int(row["chunk_index"] or 0),
                     text=str(row["text"] or ""),
-                    score=float(row["score"] or 0.0),
+                    score=float(row["raw_bm25"] or 0.0),
+                    bm25_score=float(row["raw_bm25"] or 0.0),
+                    search_mode="bm25",
                 )
                 for row in rows
             ]
+
+    def search_chunks_dense(
+        self,
+        query: str,
+        *,
+        document_id: str | None = None,
+        limit: int = 20,
+        min_similarity: float = 0.0,
+    ) -> list[DocumentChunkMatch]:
+        if not self.embedding_model or not query.strip():
+            return []
+
+        query_vec = self.embedding_model.embed_text(query)
+
+        sql = """
+            SELECT
+                dc.id,
+                dc.document_id,
+                dc.page_number,
+                dc.chunk_index,
+                dc.text,
+                d.title,
+                d.original_filename,
+                d.storage_path,
+                dce.embedding
+            FROM document_chunks dc
+            JOIN documents d ON d.id = dc.document_id
+            JOIN document_chunk_embeddings dce ON dce.chunk_id = dc.id
+        """
+        params: list[Any] = []
+        if document_id:
+            sql += " WHERE dc.document_id = ?"
+            params.append(document_id)
+
+        candidates: list[tuple[float, sqlite3.Row]] = []
+        with self._connection() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            for row in rows:
+                blob = row["embedding"]
+                if not blob:
+                    continue
+                chunk_vec = deserialize_embedding(blob)
+                sim = cosine_similarity(query_vec, chunk_vec)
+                if sim >= min_similarity:
+                    candidates.append((sim, row))
+
+        candidates.sort(key=lambda x: x[0], reverse=True)
+        top_candidates = candidates[: int(limit)]
+
+        return [
+            DocumentChunkMatch(
+                document_id=str(row["document_id"]),
+                document_title=str(row["title"]),
+                original_filename=str(row["original_filename"]),
+                storage_path=str(row["storage_path"]),
+                page_number=int(row["page_number"] or 0),
+                chunk_index=int(row["chunk_index"] or 0),
+                text=str(row["text"] or ""),
+                score=float(sim),
+                semantic_score=float(sim),
+                search_mode="semantic",
+            )
+            for sim, row in top_candidates
+        ]
+
+    def search_chunks_hybrid(
+        self,
+        query: str,
+        *,
+        document_id: str | None = None,
+        limit: int = 5,
+        semantic_threshold: float | None = None,
+    ) -> list[DocumentChunkMatch]:
+        threshold = self.semantic_threshold if semantic_threshold is None else float(semantic_threshold)
+        candidate_pool_size = max(int(limit) * 4, 20)
+
+        bm25_matches = self.search_chunks_bm25(query, document_id=document_id, limit=candidate_pool_size)
+        dense_matches = (
+            self.search_chunks_dense(query, document_id=document_id, limit=candidate_pool_size, min_similarity=0.0)
+            if self.embedding_model
+            else []
+        )
+
+        if not bm25_matches and not dense_matches:
+            return []
+
+        # Map by unique chunk key: (document_id, page_number, chunk_index)
+        chunks_by_key: dict[tuple[str, int, int], dict[str, Any]] = {}
+
+        # Process BM25 rankings
+        for rank, match in enumerate(bm25_matches, start=1):
+            key = (match.document_id, match.page_number, match.chunk_index)
+            chunks_by_key[key] = {
+                "match": match,
+                "bm25_rank": rank,
+                "bm25_score": match.bm25_score,
+                "dense_rank": None,
+                "dense_score": None,
+            }
+
+        # Process Dense rankings
+        for rank, match in enumerate(dense_matches, start=1):
+            key = (match.document_id, match.page_number, match.chunk_index)
+            if key in chunks_by_key:
+                chunks_by_key[key]["dense_rank"] = rank
+                chunks_by_key[key]["dense_score"] = match.semantic_score
+            else:
+                chunks_by_key[key] = {
+                    "match": match,
+                    "bm25_rank": None,
+                    "bm25_score": None,
+                    "dense_rank": rank,
+                    "dense_score": match.semantic_score,
+                }
+
+        # Compute Reciprocal Rank Fusion & Reranking bonuses
+        k = self.rrf_k
+        query_terms = set(_document_search_terms(query, limit=10))
+        normalized_query = normalize_text(query)
+
+        scored_matches: list[DocumentChunkMatch] = []
+        for key, entry in chunks_by_key.items():
+            base_match: DocumentChunkMatch = entry["match"]
+            bm25_rank = entry["bm25_rank"]
+            dense_rank = entry["dense_rank"]
+            dense_score = entry["dense_score"] or 0.0
+            bm25_score = entry["bm25_score"]
+
+            bm25_rrf = (self.bm25_weight / (k + bm25_rank)) if bm25_rank is not None else 0.0
+            dense_rrf = (self.dense_weight / (k + dense_rank)) if dense_rank is not None else 0.0
+            fusion_score = bm25_rrf + dense_rrf
+
+            # Quality / Threshold rejection:
+            # If item came ONLY from dense search (not BM25) and dense similarity < threshold, drop it
+            if bm25_rank is None and dense_score < threshold:
+                continue
+
+            # Deterministic reranking bonuses:
+            # 1. Lexical overlap bonus
+            chunk_normalized = normalize_text(base_match.text)
+            term_overlap = sum(1 for term in query_terms if term in chunk_normalized)
+            lexical_bonus = (term_overlap / max(1, len(query_terms))) * 0.015 if query_terms else 0.0
+
+            # 2. Document title match bonus
+            title_bonus = 0.01 if normalize_text(base_match.document_title) in normalized_query else 0.0
+
+            # 3. Dense similarity direct boost
+            dense_boost = (dense_score * 0.02) if dense_score > 0 else 0.0
+
+            rerank_score = fusion_score + lexical_bonus + title_bonus + dense_boost
+
+            match_obj = DocumentChunkMatch(
+                document_id=base_match.document_id,
+                document_title=base_match.document_title,
+                original_filename=base_match.original_filename,
+                storage_path=base_match.storage_path,
+                page_number=base_match.page_number,
+                chunk_index=base_match.chunk_index,
+                text=base_match.text,
+                score=float(rerank_score),
+                bm25_score=bm25_score,
+                semantic_score=dense_score if dense_rank is not None else None,
+                fusion_score=float(fusion_score),
+                rerank_score=float(rerank_score),
+                search_mode="hybrid",
+            )
+            scored_matches.append(match_obj)
+
+        # Global threshold check: If BM25 returned 0 and all dense matches were below threshold, return empty
+        if not bm25_matches and not scored_matches:
+            return []
+
+        scored_matches.sort(key=lambda m: m.score, reverse=True)
+        return scored_matches[: int(limit)]
+
+    def search_chunks(self, query: str, *, document_id: str | None = None, limit: int = 5) -> list[DocumentChunkMatch]:
+        if self.hybrid_enabled and self.embedding_model is not None:
+            return self.search_chunks_hybrid(query, document_id=document_id, limit=limit)
+        return self.search_chunks_bm25(query, document_id=document_id, limit=limit)

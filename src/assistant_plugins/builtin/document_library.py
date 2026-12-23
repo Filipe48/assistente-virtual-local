@@ -43,16 +43,21 @@ class DocumentLibraryPlugin(AssistantPlugin):
         return self.store.match_document_in_text(normalized) is not None
 
     def plan(self, text: str, context: PluginContext) -> list[PluginTask]:
-        matched = self.store.match_document_in_text(text)
+        normalized = normalize_text(text)
+        is_multi_doc = any(phrase in normalized for phrase in ("nos documentos", "nos arquivos", "na biblioteca", "nos pdfs", "em todos os documentos", "nos relatorios"))
+        matched = self.store.match_document_in_text(text) if not is_multi_doc else None
         params = {"document_id": matched.id} if matched is not None else {}
         return [PluginTask(id="document-library-1", plugin_id=self.descriptor.id, query=text.strip(), params=params, cache_ttl_s=300)]
 
     async def execute(self, task: PluginTask, context: PluginContext) -> PluginResult:
         document_id = str(task.params.get("document_id", "") or "")
         if not document_id:
-            matched = self.store.match_document_in_text(task.query)
-            if matched is not None:
-                document_id = matched.id
+            normalized_q = normalize_text(task.query)
+            is_multi_doc = any(phrase in normalized_q for phrase in ("nos documentos", "nos arquivos", "na biblioteca", "nos pdfs", "em todos os documentos", "nos relatorios"))
+            if not is_multi_doc:
+                matched = self.store.match_document_in_text(task.query)
+                if matched is not None:
+                    document_id = matched.id
         overview_mode = self._needs_document_overview(task.query)
         match_limit = 10 if overview_mode else 5
         matches = self.store.search_chunks(task.query, document_id=document_id or None, limit=match_limit)
@@ -93,6 +98,12 @@ class DocumentLibraryPlugin(AssistantPlugin):
                         "page_number": match.page_number,
                         "chunk_index": match.chunk_index,
                         "text": match.text,
+                        "score": match.score,
+                        "bm25_score": match.bm25_score,
+                        "semantic_score": match.semantic_score,
+                        "fusion_score": match.fusion_score,
+                        "rerank_score": match.rerank_score,
+                        "search_mode": match.search_mode,
                     }
                     for match in matches
                 ],

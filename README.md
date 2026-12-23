@@ -1,87 +1,103 @@
 # Assistente Virtual Local
 
-Assistente virtual local em Python com API FastAPI, Hub desktop/web, PWA, modelo GGUF via llama.cpp, plugins, memoria de sessoes, feedback de respostas, monitoramento do sistema e estilos de personalidade.
+Aplicacao de assistente pessoal em Python com modelo GGUF local, API FastAPI, interfaces desktop e web, busca em documentos e plugins.
 
 ## Recursos
 
-- LLM local com arquivo GGUF.
-- API local com FastAPI.
-- Hub desktop/web e PWA.
-- Plugins para documentos, busca web, arquivos do workspace, notas, musica e midia.
-- Sistema de feedback para melhorar respostas.
-- Monitoramento de CPU, RAM, disco, GPU, temperatura e rede.
-- Estilos de resposta, incluindo Jarvis, Engracado, Sarcastico e Zoeiro leve.
+- Inferencia local com `llama-cpp-python` e modelos no formato GGUF.
+- Respostas em streaming pela API e pela interface web.
+- Hub desktop em PySide6, Hub em webview e PWA no navegador.
+- Biblioteca de documentos PDF com busca lexical, semantica e hibrida.
+- Pesquisa web com limpeza e ordenacao de resultados.
+- Sessoes, feedback, memoria de respostas e roteador auxiliar persistidos localmente.
+- Plugins para documentos, busca web, arquivos do workspace, notas e musica.
+- Configuracao de personalidade, modo de desempenho e diagnosticos do sistema.
 
 ## Requisitos
 
-- Windows.
-- Python instalado e disponivel pelo comando `py`.
-- Um modelo GGUF em `models/`.
+- Windows 10 ou superior.
+- Python 3.13 recomendado, acessivel pelo launcher `py`.
+- Modelo GGUF compativel com `llama-cpp-python`.
+- Memoria e armazenamento suficientes para o modelo escolhido.
 
-## Instalar
+## Instalacao
+
+Abra o terminal nesta pasta e execute:
 
 ```bat
 bootstrap_venv.cmd
 ```
 
-Esse comando cria a `.venv` local e instala as dependencias de `requirements.lock`.
+O script cria o ambiente virtual `.venv` e instala as dependencias listadas em `requirements.lock`. A pasta `.venv` e local e nao deve ser copiada entre computadores; execute o bootstrap em cada maquina.
 
-## Configurar modelo
+## Modelo local
 
-Baixe ou copie um modelo GGUF para a pasta `models/`.
-
-O caminho padrao atual e:
+Coloque o arquivo GGUF dentro de `models/`. A configuracao padrao aponta para:
 
 ```text
 models/Qwen3-1.7B-Q4_K_M.gguf
 ```
 
-Se quiser usar outro arquivo, altere `provider.model_path` em `config/app.json`.
+Para usar outro arquivo, altere `provider.model_path` em `config/app.json`. Os arquivos `.gguf` nao fazem parte do repositorio por causa do tamanho e da licenca de cada modelo. Obtenha o modelo diretamente de uma fonte cuja licenca permita o seu uso.
 
-## Rodar
+## Executar
 
-Abrir o Hub principal:
+Iniciar o Hub principal:
 
 ```bat
 run.cmd
 ```
 
-Rodar apenas a API:
+Iniciar somente a API:
 
 ```bat
 run.cmd api
 ```
 
-Abrir a PWA no navegador:
+Iniciar a API e abrir a interface web:
 
 ```bat
 run.cmd web
 ```
 
-Rodar o Hub nativo:
+Iniciar o Hub Qt nativo:
 
 ```bat
 run.cmd hub-native
 ```
 
+A API usa a porta `8765` por padrao. O endereco local e `http://127.0.0.1:8765/`.
+
 ## Testes
 
+Com a `.venv` instalada:
+
 ```bat
-.\.venv\Scripts\python.exe -m unittest discover -s tests
+set PYTHONPATH=src
+..venv\Scripts\python.exe -m unittest discover -s tests
 ```
 
-## O que nao vai para o GitHub
+Alguns testes usam providers, plugins e servicos simulados; eles nao substituem verificacoes com o modelo real ou com servicos externos.
 
-O `.gitignore` bloqueia arquivos locais e grandes, como:
+## Configuracao e dados locais
 
-- `.venv/`
-- `models/*.gguf`
-- `runtime/`
-- `data/`
-- `musicas_salvas/`
-- `playlists/`
-- `temp_audio_*`
-- `legacy_snapshot/`
-- arquivos `.env` e chaves locais
+As configuracoes principais ficam em `config/app.json`. Dados de sessoes, estado, caches, documentos e bancos SQLite ficam em `data/` e `runtime/`. Esses diretorios sao locais e estao excluidos do Git.
 
-Isso evita subir modelos grandes, caches, historico pessoal, dados de sessoes e segredos.
+Chaves de APIs devem ficar em arquivo local de configuracao ignorado pelo Git. Nao publique tokens, senhas ou arquivos `.env`.
+
+## Estrutura principal
+
+```text
+apps/                  Interfaces desktop, webview e PWA
+config/                Configuracao da aplicacao
+models/                Modelos GGUF locais
+scripts/               Inicializacao e utilitarios de treinamento/teste
+src/assistant_api/     API HTTP e schemas
+src/assistant_core/    Servicos, orquestracao, providers e persistencia
+src/assistant_plugins/ Plugins integrados
+tests/                 Testes automatizados
+```
+
+## Licencas
+
+As dependencias e os modelos podem ter licencas proprias. Verifique os termos de cada componente antes de redistribuir ou usar comercialmente.

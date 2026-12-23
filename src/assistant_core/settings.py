@@ -62,6 +62,13 @@ class AppSettings:
     document_library_max_file_size_mb: int
     document_library_chunk_size_chars: int
     document_library_chunk_overlap_chars: int
+    document_library_embedding_model_path: Path
+    document_library_embedding_enabled: bool
+    document_library_hybrid_enabled: bool
+    document_library_semantic_threshold: float
+    document_library_rrf_k: int
+    document_library_bm25_weight: float
+    document_library_dense_weight: float
     training_enabled: bool
     training_db_path: Path
     training_model_path: Path
@@ -185,6 +192,13 @@ def _default_config(project_root: Path) -> dict[str, Any]:
             "max_file_size_mb": 20,
             "chunk_size_chars": 900,
             "chunk_overlap_chars": 160,
+            "embedding_model_path": "models/all-MiniLM-L6-v2-Q4_K_M.gguf",
+            "embedding_enabled": True,
+            "hybrid_enabled": True,
+            "semantic_threshold": 0.30,
+            "rrf_k": 60,
+            "bm25_weight": 0.5,
+            "dense_weight": 0.5,
         },
         "training": {
             "enabled": True,
@@ -475,6 +489,9 @@ def load_settings(project_root: Path | None = None, performance_mode: str | None
     document_library_files_dir = Path(document_library["files_dir"])
     if not document_library_files_dir.is_absolute():
         document_library_files_dir = (project_root / document_library_files_dir).resolve()
+    doc_emb_path = Path(document_library.get("embedding_model_path", "models/all-MiniLM-L6-v2-Q4_K_M.gguf"))
+    if not doc_emb_path.is_absolute():
+        doc_emb_path = (project_root / doc_emb_path).resolve()
     training_db_path = Path(training["db_path"])
     if not training_db_path.is_absolute():
         training_db_path = (project_root / training_db_path).resolve()
@@ -521,6 +538,13 @@ def load_settings(project_root: Path | None = None, performance_mode: str | None
         document_library_max_file_size_mb=max(1, int(document_library["max_file_size_mb"])),
         document_library_chunk_size_chars=max(200, int(document_library["chunk_size_chars"])),
         document_library_chunk_overlap_chars=max(0, int(document_library["chunk_overlap_chars"])),
+        document_library_embedding_model_path=doc_emb_path,
+        document_library_embedding_enabled=bool(document_library.get("embedding_enabled", True)),
+        document_library_hybrid_enabled=bool(document_library.get("hybrid_enabled", True)),
+        document_library_semantic_threshold=float(document_library.get("semantic_threshold", 0.30)),
+        document_library_rrf_k=max(1, int(document_library.get("rrf_k", 60))),
+        document_library_bm25_weight=float(document_library.get("bm25_weight", 0.5)),
+        document_library_dense_weight=float(document_library.get("dense_weight", 0.5)),
         training_enabled=bool(training["enabled"]),
         training_db_path=training_db_path,
         training_model_path=training_model_path,

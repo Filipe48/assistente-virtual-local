@@ -8,6 +8,8 @@ from pathlib import Path
 
 from assistant_core.auxiliary_router import AuxiliaryTrainingRouter, train_auxiliary_router_model
 from assistant_core.document_library_store import DocumentLibraryStore
+from assistant_core.response_validator import ResponseValidator
+from assistant_core.embeddings import LocalEmbeddingModel
 
 from assistant_core.cache import TTLCache
 from assistant_core.error_log import ErrorLogStore
@@ -85,6 +87,14 @@ class AssistantApplication:
         self.session_store = session_store or SessionStore(self.settings.sessions_dir)
         self.plugin_state_store = PluginStateStore(self.settings.plugin_state_path, self.settings.plugin_defaults)
         self.music_bridge = music_bridge or LegacyMusicBridge(self.settings, self.error_log)
+        embedding_model = (
+            LocalEmbeddingModel(
+                model_path=self.settings.document_library_embedding_model_path,
+                n_threads=self.settings.n_threads,
+            )
+            if (self.settings.document_library_enabled and self.settings.document_library_embedding_enabled)
+            else None
+        )
         self.document_store = (
             DocumentLibraryStore(
                 self.settings.document_library_db_path,
@@ -92,6 +102,12 @@ class AssistantApplication:
                 max_file_size_mb=self.settings.document_library_max_file_size_mb,
                 chunk_size_chars=self.settings.document_library_chunk_size_chars,
                 chunk_overlap_chars=self.settings.document_library_chunk_overlap_chars,
+                embedding_model=embedding_model,
+                hybrid_enabled=self.settings.document_library_hybrid_enabled,
+                semantic_threshold=self.settings.document_library_semantic_threshold,
+                rrf_k=self.settings.document_library_rrf_k,
+                bm25_weight=self.settings.document_library_bm25_weight,
+                dense_weight=self.settings.document_library_dense_weight,
             )
             if self.settings.document_library_enabled
             else None
@@ -126,6 +142,8 @@ class AssistantApplication:
         self.orchestrator = self._build_orchestrator()
 
     def _build_orchestrator(self) -> AssistantOrchestrator:
+        emb_model = getattr(self.document_store, "embedding_model", None) if self.document_store else None
+        validator = ResponseValidator(embedding_model=emb_model)
         return AssistantOrchestrator(
             self.settings,
             self.provider,
@@ -136,17 +154,24 @@ class AssistantApplication:
             stable_answer_store=self.stable_answer_store,
             training_router=self.training_router,
             feedback_store=self.feedback_store,
+            validator=validator,
         )
 
     def _apply_runtime_settings(self, settings: AppSettings) -> None:
         self.settings = settings
         self.plugin_registry.settings = settings
+        self.orchestrator.settings = settings
+        if hasattr(self.orchestrator, "context_manager"):
+            self.orchestrator.context_manager.settings = settings
         if hasattr(self.music_bridge, "settings"):
             self.music_bridge.settings = settings
 
     def _replace_provider_for_settings(self, settings: AppSettings) -> None:
         if self._owns_provider:
             self.provider = LlamaCppProvider(settings)
+            self.orchestrator.provider = self.provider
+            if hasattr(self.orchestrator, "context_manager"):
+                self.orchestrator.context_manager.provider = self.provider
             return
         if hasattr(self.provider, "settings"):
             self.provider.settings = settings  # type: ignore[attr-defined]
@@ -201,6 +226,9 @@ class AssistantApplication:
         async def on_progress(event: dict) -> None:
             await queue.put({"type": "step", "data": event})
 
+        async def on_token(token_text: str) -> None:
+            await queue.put({"type": "token", "data": {"text": token_text}})
+
         async def worker():
             async with self._chat_lock:
                 try:
@@ -211,6 +239,7 @@ class AssistantApplication:
                         record.id,
                         recent_turns,
                         progress_callback=on_progress,
+                        token_callback=on_token,
                     )
                     saved_record = self.session_store.append_turns(
                         record.id,
